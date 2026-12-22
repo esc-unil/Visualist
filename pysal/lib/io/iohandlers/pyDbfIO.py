@@ -91,7 +91,8 @@ class DBF(tables.DataTable):
 
             terminator = f.read(1).decode()
 
-            assert terminator == "\r"
+            if not (terminator == "\r"):
+                raise AssertionError()
             self.header_size = self.f.tell()
             self.record_size = record_size
             self.record_fmt = fmt
@@ -313,7 +314,8 @@ class DBF(tables.DataTable):
             else:
                 value = str(value)[:size].ljust(size, " ")
             try:
-                assert len(value) == size
+                if not (len(value) == size):
+                    raise AssertionError()
             except:
                 print(value, len(value), size)
                 raise

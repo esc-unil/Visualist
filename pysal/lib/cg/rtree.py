@@ -326,7 +326,8 @@ def union_all(kids):
     for k in kids:
         cur = cur.union(k.rect)
 
-    assert False == cur.swapped_x
+    if not (False == cur.swapped_x):
+        raise AssertionError()
 
     return cur
 
@@ -482,7 +483,8 @@ class RTree(object):
         """
 
         self.cursor.insert(o, orect)
-        assert self.cursor.index == 0
+        if not (self.cursor.index == 0):
+            raise AssertionError()
 
     def query_rect(self, r):
         """Query a rectangle.
@@ -642,11 +644,13 @@ class _NodeCursor(object):
         rect = union_all([c for c in children])
         nr = Rect(rect.x, rect.y, rect.xx, rect.yy)
 
-        assert not rect.swapped_x
+        if not (not rect.swapped_x):
+            raise AssertionError()
         nc = _NodeCursor.create(rooto, rect)
         nc._set_children(children)
 
-        assert not nc.is_leaf()
+        if not (not nc.is_leaf()):
+            raise AssertionError()
         return nc
 
     @classmethod
@@ -682,7 +686,8 @@ class _NodeCursor(object):
         res._save_back()
         res._become(idx)
 
-        assert res.is_leaf()
+        if not (res.is_leaf()):
+            raise AssertionError()
         return res
 
     __slots__ = (
@@ -1243,7 +1248,8 @@ def k_means_cluster(root, k, nodes):
                 print("Error....")
                 print(("Nodes: %d, centers: %s." % (len(ns), repr(cluster_centers))))
 
-            assert len(c) > 0
+            if not (len(c) > 0):
+                raise AssertionError()
 
         rest = ns
         first = False

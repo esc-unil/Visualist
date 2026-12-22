@@ -557,10 +557,9 @@ class G_Local(object):
 
 
 def _infer_star_and_structure_w(weights, star, transform):
-    assert transform.lower() in ("r", "b"), (
-        f'Transforms must be binary "b" or row-standardized "r".'
-        f"Recieved: {transform}"
-    )
+    if not (transform.lower() in ("r", "b")):
+        raise AssertionError(f'Transforms must be binary "b" or row-standardized "r".'
+        f"Recieved: {transform}")
     adj_matrix = weights.sparse
     diagonal = adj_matrix.diagonal()
     zero_diagonal = (diagonal == 0).all()

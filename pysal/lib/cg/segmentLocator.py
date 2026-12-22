@@ -3,7 +3,6 @@ import scipy
 import numpy
 from .shapes import Rectangle, Point, LineSegment
 from .standalone import get_segment_point_dist, get_bounding_box
-import random
 import time
 import warnings
 
@@ -331,14 +330,14 @@ class SegmentGrid(object):
 def random_segments(n):
     segs = []
     for i in range(n):
-        a, b, c, d = [random.random() for x in [1, 2, 3, 4]]
+        a, b, c, d = numpy.random.random(4)
         seg = LineSegment(Point((a, b)), Point((c, d)))
         segs.append(seg)
     return segs
 
 
 def random_points(n):
-    return [Point((random.random(), random.random())) for x in range(n)]
+    return [Point(tuple(numpy.random.random(2))) for x in range(n)]
 
 
 def combo_check(bins, segments, qpoints):

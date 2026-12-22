@@ -63,7 +63,8 @@ class GeoDaTxtReader(tables.DataTable):
             self.header = [f.replace('"', "") for f in header]
 
             try:
-                assert len(self.header) == k
+                if not (len(self.header) == k):
+                    raise AssertionError()
             except AssertionError:
                 raise TypeError("This is not a valid 'geoda_txt' file.")
 

@@ -274,16 +274,20 @@ def areal_entropy(polygons=None, areas=None, local=False, base=numpy.e):
     >>> r2 = geopandas.read_file('tests/regions.zip', layer='regions2')
     >>> areal_entropy(polygons=r1)
     """
-    assert not (
+    if not (not (
         (polygons is None) & (areas is None)
-    ), "either polygons or precomputed areas must be provided"
-    assert not (
+    )):
+        raise AssertionError("either polygons or precomputed areas must be provided")
+    if not (not (
         (polygons is not None) & (areas is not None)
-    ), "only one of polygons or areas should be provided."
+    )):
+        raise AssertionError("only one of polygons or areas should be provided.")
     if polygons is None:
-        assert areas is not None, "If polygons are not provided, areas should be."
+        if not (areas is not None):
+            raise AssertionError("If polygons are not provided, areas should be.")
     if areas is None:
-        assert polygons is not None, "If areas are not provided, polygons should be."
+        if not (polygons is not None):
+            raise AssertionError("If areas are not provided, polygons should be.")
         polygons = _cast(polygons)
         areas = pygeos.area(polygons)
     result = entr(areas / areas.sum()) / numpy.log(base)

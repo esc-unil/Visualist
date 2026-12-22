@@ -9,7 +9,6 @@ __credits__ = "Copyright (c) 2005-2009 Sergio J. Rey"
 import doctest
 import math
 import copy
-import random
 from .shapes import *
 from itertools import islice
 import scipy.spatial
@@ -1102,7 +1101,7 @@ def _point_in_vertices(pt, vertices):
     vert_y_set = set([v[1] for v in vertices])
     while pt[1] in vert_y_set:
         # Perturb the location very slightly
-        pt = pt[0], pt[1] + -1e-14 + random.random() * 2e-14
+        pt = pt[0], pt[1] + -1e-14 + np.random.random() * 2e-14
 
     inters = 0
     for i in range(-1, len(vertices) - 1):

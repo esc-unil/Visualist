@@ -1298,7 +1298,8 @@ class Moran_Local_BV(object):
         self.y = y
         self.x = x
         n = len(y)
-        assert len(y) == len(x), "x and y must have the same shape!"
+        if not (len(y) == len(x)):
+            raise AssertionError("x and y must have the same shape!")
         self.n = n
         self.n_1 = n - 1
         zx = x - x.mean()

@@ -82,14 +82,16 @@ def path_silhouette(data, labels, W, D=None,
     if D is None:
         D = metric(data)
     #polymorphic for sparse & dense input
-    assert 0 == (D < 0).sum(), "Distance metric has negative values, which is not supported"
+    if not (0 == (D < 0).sum()):
+        raise AssertionError("Distance metric has negative values, which is not supported")
     off_diag_zeros = (D + np.eye(D.shape[0])) == 0
     D[off_diag_zeros] = -1
     Wm = sp.csr_matrix(W.sparse)
     DW = sp.csr_matrix(Wm.multiply(D))
     DW.eliminate_zeros()
     DW[DW < 0] = 0
-    assert 0 == (DW < 0).sum()
+    if not (0 == (DW < 0).sum()):
+        raise AssertionError()
     all_pairs = cg.shortest_path(DW, directed=directed)
     labels = np.asarray(labels)
     if W.n_components > 1:
@@ -102,7 +104,8 @@ def path_silhouette(data, labels, W, D=None,
             subgraph = W.sparse[this_component_mask.reshape(-1,1), # these rows
                                 this_component_mask.reshape(1,-1)] #these columns
             subgraph_W = WSP(subgraph).to_W()
-            assert subgraph_W.n_components == 1
+            if not (subgraph_W.n_components == 1):
+                raise AssertionError()
             # DW operation is idempotent
             subgraph_D = DW[this_component_mask.reshape(-1,1), # these rows
                             this_component_mask.reshape(1,-1)] #these columns
@@ -261,7 +264,8 @@ def boundary_silhouette(data, labels, W, metric=skp.euclidean_distances):
     else:
         raise ValueError('The provided metric is neither a dissmilarity function'
                          ' nor a dissimilarity matrix.')
-    assert 0 == (full_distances < 0).sum(), ("Distance metric has negative values, "
+    if not (0 == (full_distances < 0).sum()):
+        raise AssertionError("Distance metric has negative values, "
                                              "which is not supported")
     label_frame = pd.DataFrame(labels, index=W.id_order, columns=['label'])
     alist = alist.merge(label_frame, left_on='focal', right_index=True, how='left')\
@@ -364,8 +368,10 @@ def silhouette_alist(data, labels, alist, indices=None,
         labels = pd.Series(labels, index=indices)
     if isinstance(labels, pd.DataFrame):
         labels = pd.Series(labels.values, index=labels.index)
-    assert indices is not None
-    assert isinstance(labels, pd.Series)
+    if not (indices is not None):
+        raise AssertionError()
+    if not (isinstance(labels, pd.Series)):
+        raise AssertionError()
     labels = labels.to_frame("label")
 
     result = alist.sort_values('focal').copy(deep=True)
@@ -444,10 +450,12 @@ def nearest_label(data, labels,
     if callable(metric):
         dissim = metric(data)
     elif metric.lower == "precomputed":
-        assert data.shape == (labels.shape[0],labels.shape[0]), "dissimilarity matrix is malformed!"
+        if not (data.shape == (labels.shape[0],labels.shape[0])):
+            raise AssertionError("dissimilarity matrix is malformed!")
         dissim = data
     elif isinstance(metric, np.ndarray):
-        assert metric.shape == (labels.shape[0],labels.shape[0]), "dissimilarity matrix is malformed!"
+        if not (metric.shape == (labels.shape[0],labels.shape[0])):
+            raise AssertionError("dissimilarity matrix is malformed!")
         dissim = metric
     unique_labels = np.unique(labels)
     nearest_label = np.empty(labels.shape, dtype=labels.dtype)

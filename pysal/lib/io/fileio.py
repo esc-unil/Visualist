@@ -114,7 +114,8 @@ class FileIO(object, metaclass=FileIO_MetaCls):  # should be a type?
                     n, k = l1.split(",")
                     n, k = int(n), int(k)
                     fields = l2.split(",")
-                    assert len(fields) == k
+                    if not (len(fields) == k):
+                        raise AssertionError()
                     return "geoda_txt"
                 except:
                     return ext
@@ -127,7 +128,8 @@ class FileIO(object, metaclass=FileIO_MetaCls):  # should be a type?
         This should be private, but that hides it from the Metaclass.
         """
 
-        assert cls is FileIO
+        if not (cls is FileIO):
+            raise AssertionError()
 
         for format in formats:
             if not format in cls.__registry:
@@ -217,7 +219,8 @@ class FileIO(object, metaclass=FileIO_MetaCls):  # should be a type?
 
         if isinstance(ids, list):
             try:
-                assert len(ids) == len(set(ids))
+                if not (len(ids) == len(set(ids))):
+                    raise AssertionError()
             except AssertionError:
                 raise KeyError("IDs must be unique.")
             # keys: ID values: i
@@ -277,7 +280,8 @@ class FileIO(object, metaclass=FileIO_MetaCls):  # should be a type?
                 self._spec[self.header.index(key)] = lambda x: x
             else:
                 try:
-                    assert hasattr(typ, "__call__")
+                    if not (hasattr(typ, "__call__")):
+                        raise AssertionError()
                     self._spec[self.header.index(key)] = typ
                 except AssertionError:
                     raise TypeError("Cast objects must be callable.")

@@ -11,7 +11,7 @@ name=Visualist
 qgisMinimumVersion=3.44
 qgisMaximumVersion=4.99
 description=Plugin for Crime Analysts
-version=1.1.1
+version=1.1.2
 author=Quentin Rossy
 email=quentin.rossy@unil.ch
 
@@ -23,7 +23,9 @@ repository=https://github.com/esc-unil/Visualist/
 
 # Recommended items:
 
-changelog=1.1.1
+changelog=1.1.2
+    - Bundled pysal: no more assert, random or try/except/pass findings (plugin repository security scan); same behaviour
+    1.1.1
     - Spatial Autocorrelation Map: significance threshold for the Local Moran's I (0.05 by default); polygons above it are classified NS, and the map shows the classes HH, HL, LH, LL and NS (issue #19)
     - Spatial Autocorrelation Map: polygons without geometry are left out instead of stopping the algorithm (issue #13)
     - No more exec/eval or git subprocess in the bundled pysal (plugin repository security scan)

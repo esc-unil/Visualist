@@ -331,7 +331,8 @@ class shp_file:
         """
 
         try:
-            assert self.__mode == "w"
+            if not (self.__mode == "w"):
+                raise AssertionError()
         except AssertionError:
             raise IOError("[Errno 9] Bad file descriptor.")
         return True
@@ -347,7 +348,8 @@ class shp_file:
         """
 
         try:
-            assert self.__mode == "r"
+            if not (self.__mode == "r"):
+                raise AssertionError()
         except AssertionError:
             raise IOError("[Errno 9] Bad file descriptor.")
         return True
@@ -675,7 +677,8 @@ class shx_file:
         """
 
         try:
-            assert self.__mode == "w"
+            if not (self.__mode == "w"):
+                raise AssertionError()
         except AssertionError:
             raise IOError("[Errno 9] Bad file descriptor.")
         return True
@@ -691,7 +694,8 @@ class shx_file:
         """
 
         try:
-            assert self.__mode == "r"
+            if not (self.__mode == "r"):
+                raise AssertionError()
         except AssertionError:
             raise IOError("[Errno 9] Bad file descriptor.")
         return True

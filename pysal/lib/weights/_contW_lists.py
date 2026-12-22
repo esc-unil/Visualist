@@ -88,10 +88,7 @@ class ContiguityWeightsLists:
             for vert_set in shared_vertices:
                 for v in vert_set:
                     w[v] = w[v] | vert_set
-                    try:
-                        w[v].remove(v)
-                    except:
-                        pass
+                    w[v].discard(v)
 
         elif self.wttype == ROOK:
             for n in range(numPoly):
@@ -113,10 +110,7 @@ class ContiguityWeightsLists:
             for vert_set in shared_vertices:
                 for v in vert_set:
                     w[v] = w[v] | vert_set
-                    try:
-                        w[v].remove(v)
-                    except:
-                        pass
+                    w[v].discard(v)
         else:
             raise Exception("Weight type {} Not Understood!".format(self.wttype))
         self.w = w

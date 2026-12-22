@@ -614,7 +614,8 @@ class _Smoother(object):
         if len(b) == 1 and len(e) > 1:
             b = b * len(e)
         try:
-            assert len(e) == len(b)
+            if not (len(e) == len(b)):
+                raise AssertionError()
         except AssertionError:
             raise ValueError('There is no one-to-one mapping between event'
                              ' variable and population at risk variable!')
@@ -812,7 +813,8 @@ class _Spatial_Smoother(_Smoother):
         if len(b) == 1 and len(e) > 1:
             b = b * len(e)
         try:
-            assert len(e) == len(b)
+            if not (len(e) == len(b)):
+                raise AssertionError()
         except AssertionError:
             raise ValueError('There is no one-to-one mapping between event'
                              ' variable and population at risk variable!')
@@ -1187,9 +1189,12 @@ class Age_Adjusted_Smoother(_Spatial_Smoother):
         b = b * len(e) if len(b) == 1 and len(e) > 1 else b
         s = s * len(e) if len(s) == 1 and len(e) > 1 else s
         try:
-            assert len(e) == len(b)
-            assert len(e) == len(s)
-            assert len(e) == len(w)
+            if not (len(e) == len(b)):
+                raise AssertionError()
+            if not (len(e) == len(s)):
+                raise AssertionError()
+            if not (len(e) == len(w)):
+                raise AssertionError()
         except AssertionError:
             raise ValueError('There is no one-to-one mapping between event'
                              ' variable and population at risk variable, and '

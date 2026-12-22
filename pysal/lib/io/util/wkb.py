@@ -252,7 +252,8 @@ if __name__ == "__main__":
 
         print(shape1)
         if shape2:
-            assert shape0.equals(shape2)
+            if not (shape0.equals(shape2)):
+                raise AssertionError()
             print(shape0.equals(shape2))
         else:
             print("Skip")

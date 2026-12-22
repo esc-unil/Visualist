@@ -49,10 +49,9 @@ def _resolve_metric(X, coordinates, metric):
         # coordinates[a,b], confusingly... So, we'll re-write them as "distances"
         distances = check_array(coordinates, accept_sparse=True)
         n, k = distances.shape
-        assert k == n, (
-            'With metric="precomputed", coordinates must be an (n,n) matrix'
-            " representing distances between coordinates."
-        )
+        if not (k == n):
+            raise AssertionError('With metric="precomputed", coordinates must be an (n,n) matrix'
+            " representing distances between coordinates.")
 
         def lookup_distance(a, b):
             """ Find location of points a,b in X and return precomputed distances"""
@@ -434,9 +433,8 @@ def _check_connectivity(connectivity_or_coordinates):
 
     if issparse(connectivity_or_coordinates):
         shape = connectivity_or_coordinates.shape
-        assert (
-            shape[0] == shape[1]
-        ), "Connectivity matrix must be square, but is {}".format(shape)
+        if not (shape[0] == shape[1]):
+            raise AssertionError("Connectivity matrix must be square, but is {}".format(shape))
         return connectivity_or_coordinates
     if issubclass(type(connectivity_or_coordinates), weights.W):
         return connectivity_or_coordinates.sparse

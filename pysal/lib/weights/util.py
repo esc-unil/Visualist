@@ -1481,9 +1481,8 @@ def nonplanar_neighbors(w, geodataframe, tolerance=0.001, **kwargs):
     """
 
     gdf = geodataframe
-    assert (
-        gdf.sindex
-    ), "GeoDataFrame must have a spatial index. Please make sure you have `libspatialindex` installed"
+    if not (gdf.sindex):
+        raise AssertionError("GeoDataFrame must have a spatial index. Please make sure you have `libspatialindex` installed")
     islands = w.islands
     joins = copy.deepcopy(w.neighbors)
     candidates = gdf.geometry
@@ -1692,11 +1691,15 @@ if __name__ == "__main__":
 
     from libpysal.weights import lat2W
 
-    assert (lat2W(5, 5).sparse.todense() == lat2SW(5, 5).todense()).all()
-    assert (lat2W(5, 3).sparse.todense() == lat2SW(5, 3).todense()).all()
-    assert (
+    if not ((lat2W(5, 5).sparse.todense() == lat2SW(5, 5).todense()).all()):
+        raise AssertionError()
+    if not ((lat2W(5, 3).sparse.todense() == lat2SW(5, 3).todense()).all()):
+        raise AssertionError()
+    if not ((
         lat2W(5, 3, rook=False).sparse.todense() == lat2SW(5, 3, "queen").todense()
-    ).all()
-    assert (
+    ).all()):
+        raise AssertionError()
+    if not ((
         lat2W(50, 50, rook=False).sparse.todense() == lat2SW(50, 50, "queen").todense()
-    ).all()
+    ).all()):
+        raise AssertionError()

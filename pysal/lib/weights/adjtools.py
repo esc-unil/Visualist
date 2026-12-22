@@ -71,9 +71,11 @@ def _adjlist_mvapply(X, W=None, alist=None, func=None, skip_verify=False):
         import pandas as pd
     except ImportError:
         raise ImportError("pandas must be installed to use this function")
-    assert len(X.shape) == 2, "data is not two-dimensional"
+    if not (len(X.shape) == 2):
+        raise AssertionError("data is not two-dimensional")
     W, alist = _get_W_and_alist(W=W, alist=alist, skip_verify=skip_verify)
-    assert X.shape[0] == W.n, "number of samples in X does not match W"
+    if not (X.shape[0] == W.n):
+        raise AssertionError("number of samples in X does not match W")
     try:
         names = X.columns.tolist()
     except AttributeError:
@@ -177,14 +179,16 @@ def adjlist_map(
         data = data.values
     else:
         names = [str(i) for i in range(data.shape[1])]
-    assert data.shape[0] == W.n, "shape of data does not match shape of adjacency"
+    if not (data.shape[0] == W.n):
+        raise AssertionError("shape of data does not match shape of adjacency")
     if callable(funcs):
         funcs = (funcs,)
     if len(funcs) == 1:
         funcs = [funcs[0] for _ in range(data.shape[1])]
-    assert data.shape[1] == len(
+    if not (data.shape[1] == len(
         funcs
-    ), "shape of data does not match the number of functions provided"
+    )):
+        raise AssertionError("shape of data does not match the number of functions provided")
     W, alist = _get_W_and_alist(W, alist)
     fnames = set([f.__name__ for f in funcs])
     for i, (column, function) in enumerate(zip(data.T, funcs)):
