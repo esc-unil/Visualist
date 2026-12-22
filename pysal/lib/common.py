@@ -1,4 +1,5 @@
 import copy
+import importlib
 import sys
 import time
 
@@ -102,10 +103,10 @@ def simport(modname):
     
     """
 
+    # importlib instead of exec/eval (QGIS plugin repository security scan, rules B102 and B307)
     try:
-        exec("import {}".format(modname))
-        _simport = True, eval(modname)
-    except:
+        _simport = True, importlib.import_module(modname)
+    except ImportError:
         _simport = False, None
 
     return _simport

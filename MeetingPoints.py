@@ -105,14 +105,14 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
         sdt1 = QgsProcessingParameterField(self.STARTDT1_FIELD,
                                                       self.tr('Start datetime [first input]'),
                                                       parentLayerParameterName=self.INPUT1,
-                                                      type = QgsProcessingParameterField.DateTime)
+                                                      type = Qgis.ProcessingFieldParameterDataType.DateTime)
         sdt1.setFlags(sdt1.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(sdt1)
         edt1 = QgsProcessingParameterField(self.ENDDT1_FIELD,
                                                       self.tr('End datetime [first input]'),
                                                       parentLayerParameterName=self.INPUT1,
                                                       optional=True,
-                                                      type = QgsProcessingParameterField.DateTime)
+                                                      type = Qgis.ProcessingFieldParameterDataType.DateTime)
         edt1.setFlags(edt1.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(edt1)
         filter1 = QgsProcessingParameterExpression(self.FILTER1,
@@ -127,14 +127,14 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
         sdt2 = QgsProcessingParameterField(self.STARTDT2_FIELD,
                                                       self.tr('Start datetime [second input]'),
                                                       parentLayerParameterName=self.INPUT2,
-                                                      type = QgsProcessingParameterField.DateTime)
+                                                      type = Qgis.ProcessingFieldParameterDataType.DateTime)
         sdt2.setFlags(sdt2.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(sdt2)
         edt2 = QgsProcessingParameterField(self.ENDDT2_FIELD,
                                                       self.tr('End datetime [second input]'),
                                                       parentLayerParameterName=self.INPUT2,
                                                       optional=True,
-                                                      type = QgsProcessingParameterField.DateTime)
+                                                      type = Qgis.ProcessingFieldParameterDataType.DateTime)
         edt2.setFlags(edt2.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(edt2)
         filter2 = QgsProcessingParameterExpression(self.FILTER2,
@@ -252,7 +252,7 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
 
     def getBBox(self, source, transform):
         bb = source.sourceExtent()
-        if transform: bb = transform.transformBoundingBox(source.sourceExtent(), QgsCoordinateTransform.ForwardTransform)
+        if transform: bb = transform.transformBoundingBox(source.sourceExtent(), Qgis.TransformDirection.Forward)
         bb = QgsRectangle(bb.xMinimum()-self.delta_geo,
                             bb.yMinimum()-self.delta_geo,
                             bb.xMaximum() + self.delta_geo,
@@ -278,15 +278,15 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
         fields = [start]
         if end: fields.append(end)
         request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry).setSubsetOfAttributes(fields, source.fields())
-        features = source.getFeatures(request, QgsProcessingFeatureSource.FlagSkipGeometryValidityChecks)
+        features = source.getFeatures(request, Qgis.ProcessingFeatureSourceFlag.SkipGeometryValidityChecks)
         stat = QgsDateTimeStatisticalSummary()
         for current, ft in enumerate(features):
             if feedback.isCanceled(): break
             stat.addValue(ft[start])
             if end: stat.addValue(ft[end])
         stat.finalize()
-        min = stat.statistic(QgsDateTimeStatisticalSummary.Min)
-        max = stat.statistic(QgsDateTimeStatisticalSummary.Max)
+        min = stat.statistic(Qgis.DateTimeStatistic.Min)
+        max = stat.statistic(Qgis.DateTimeStatistic.Max)
         self.periods[source] = [min, max]
         feedback.pushDebugInfo(self.tr("Period of {}: {} - {}").format(source.sourceName(),self.dateStr(min),self.dateStr(max)))
 

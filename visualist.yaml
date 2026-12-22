@@ -63,6 +63,8 @@ lisamap:
   description:  >
     Analysis of local spatial autocorrelation statistics.
     The plugin cover the Local Moran's I (Clusters and Outliers Analysis), and Getis-Ord Gi* (Hot-Spot Analysis) statistics.
+    For the Local Moran's I, the polygons whose pseudo p-value exceeds the significance threshold (0.05 by default)
+    are classified NS (not significant), and the map shows the classes HH, HL, LH, LL and NS.
 nearestneighbouranalysis:
   displayName:  Nearest Neighbour Analysis
   icon:         knn.png

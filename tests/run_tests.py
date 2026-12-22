@@ -368,6 +368,55 @@ def t_lisa(polys, lisa, w, k, label):
     record('lisamap ({})'.format(label), ok, detail)
 
 
+@guarded('lisamap: polygone sans geometrie (issue 13)')
+def t_lisa_null_geometry(polys):
+    """Un polygone sans geometrie faisait echouer pysal (struct.error) ; il est maintenant ecarte."""
+    with_null = polys.materialize(QgsFeatureRequest())
+    f = QgsFeature(with_null.fields())
+    f.setAttributes([99, 99, 3.0])
+    with_null.dataProvider().addFeatures([f])
+    moran_i = {}
+    for name, lyr in (('reference', polys), ('avec nulle', with_null)):
+        res, ctx, fb = run('visualist:lisamap', {'POLYGONS': lyr, 'FIELD': 'val', 'LISA': 0, 'W': 0,
+                                                 'OUTPUT': 'TEMPORARY_OUTPUT'})
+        out = layer(res['OUTPUT'], ctx)
+        moran_i[name] = {g['pid']: round(g['MORANS_I'], 9) for g in out.getFeatures()}
+        if name == 'avec nulle':
+            warned = 'no geometry' in fb.text()
+    ok = len(moran_i['avec nulle']) == 25 and moran_i['avec nulle'] == moran_i['reference'] and warned
+    record('lisamap (polygone sans geometrie, issue 13)', ok,
+           '{} entites ; MORANS_I identiques a la reference : {} ; avertissement : {}'.format(
+               len(moran_i['avec nulle']), moran_i['avec nulle'] == moran_i['reference'], warned))
+
+
+@guarded('lisamap: seuil de significativite (issue 19)')
+def t_lisa_threshold(polys):
+    """Seuil par defaut 0,05 : MORANS_C vaut NS exactement quand MORANS_P depasse le seuil, et la carte
+    est classee sur MORANS_C. Seuil vide : aucun NS. Les p-values sont des permutations aleatoires : l'essai
+    verifie la coherence de chaque sortie, pas des valeurs fixes."""
+    details = []
+    ok = True
+    for label, extra in (('defaut', {}), ('0,2', {'SIGNIFICANCE': 0.2}), ('vide', {'SIGNIFICANCE': None})):
+        params = {'POLYGONS': polys, 'FIELD': 'val', 'LISA': 0, 'W': 0, 'OUTPUT': 'TEMPORARY_OUTPUT'}
+        params.update(extra)
+        res, ctx, fb = run('visualist:lisamap', params)
+        out = layer(res['OUTPUT'], ctx)
+        rows = [(f['MORANS_P'], f['MORANS_C']) for f in out.getFeatures()]
+        threshold = {'defaut': 0.05, '0,2': 0.2, 'vide': None}[label]
+        if threshold is None:
+            coherent = all(c in ('HH', 'HL', 'LH', 'LL') for p, c in rows)
+        else:
+            coherent = all((c == 'NS') == (p > threshold) for p, c in rows)
+        renderer = out.renderer()
+        categorized = renderer is not None and renderer.type() == 'categorizedSymbol' and \
+            renderer.classAttribute() == 'MORANS_C'
+        n_ns = sum(1 for p, c in rows if c == 'NS')
+        ok = ok and coherent and categorized and len(rows) == 25
+        details.append('{} : {} NS sur {}, coherent {}, carte par classe {}'.format(
+            label, n_ns, len(rows), coherent, categorized))
+    record('lisamap (seuil de significativite, issue 19)', ok, ' ; '.join(details))
+
+
 @guarded('nearestneighbouranalysis')
 def t_nna(pts):
     html = os.path.join(WORK, 'nna.html')
@@ -426,6 +475,8 @@ def main():
     t_lisa(polys, 0, 2, None, 'Moran, fou')
     t_lisa(polys, 0, 3, 4, 'Moran, 4 voisins')
     t_lisa(polys, 1, 0, None, 'Getis-Ord, reine')
+    t_lisa_null_geometry(polys)
+    t_lisa_threshold(polys)
     t_nna(pts)
 
     # Couches multipoints (cas courant des GeoPackage)

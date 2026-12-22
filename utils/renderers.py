@@ -12,6 +12,7 @@ import math
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor, QFont
 from qgis.core import (Qgis,
+                       QgsCategorizedSymbolRenderer,
                        QgsClassificationEqualInterval,
                        QgsClassificationJenks,
                        QgsExpression,
@@ -21,6 +22,7 @@ from qgis.core import (Qgis,
                        QgsMessageLog,
                        QgsPalLayerSettings,
                        QgsProperty,
+                       QgsRendererCategory,
                        QgsRendererRange,
                        QgsSingleSymbolRenderer,
                        QgsSymbol,
@@ -139,6 +141,24 @@ class MapRender(object):
         myRenderer.setClassAttribute(cntField)
         self.l.setRenderer(myRenderer)
         return myRenderer
+
+    def lisa_clusters(self, cntField, threshold=None):
+        """Categories of the Local Moran's I: High-High, High-Low, Low-High, Low-Low and Not significant.
+        Colours of the former utils/styles/LisaCotypes.qml."""
+        significance = '' if threshold is None else ' (p ≤ {:g})'.format(threshold)
+        classes = [('HH', 'High-High' + significance, QColor(111, 7, 7)),
+                   ('HL', 'High-Low' + significance, QColor(230, 142, 139)),
+                   ('LH', 'Low-High' + significance, QColor(171, 178, 248)),
+                   ('LL', 'Low-Low' + significance, QColor(54, 72, 145)),
+                   ('NS', 'Not significant', QColor(230, 230, 230))]
+        categories = []
+        for value, label, color in classes:
+            symbol = QgsSymbol.defaultSymbol(Qgis.GeometryType.Polygon)
+            symbol.setColor(color)
+            categories.append(QgsRendererCategory(value, symbol, label))
+        renderer = QgsCategorizedSymbolRenderer(cntField, categories)
+        self.l.setRenderer(renderer)
+        return renderer
 
     def setLabels(self, field, filter=1):
         """Labels with the value of `field`, shown only when it is greater than `filter`.

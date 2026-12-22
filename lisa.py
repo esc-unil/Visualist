@@ -41,6 +41,7 @@ from qgis.core import (Qgis,
                        QgsFeatureSink,
                        QgsVectorFileWriter,
                        QgsFeature,
+                       QgsFeatureRequest,
                        QgsProcessingUtils,
                        QgsProcessingParameterEnum,
                        QgsProcessingParameterNumber)
@@ -71,6 +72,7 @@ class LocalIndicatorSpatialA(VisualistAlgorithm):
     LISA = 'LISA'
     W = 'W'
     DISTANCE = 'DISTANCE'
+    SIGNIFICANCE = 'SIGNIFICANCE'
     OUTPUT = 'OUTPUT'
 
     LISA_TYPE = {0: 'Moran\'s I', 1: 'Getis-Ord Gi*'}
@@ -98,6 +100,13 @@ class LocalIndicatorSpatialA(VisualistAlgorithm):
         self.addParameter(QgsProcessingParameterNumber(self.DISTANCE, self.tr('Number of neighbours'),
                                                        type=Qgis.ProcessingNumberParameterType.Integer,
                                                        optional=True, minValue=1))
+        # Issue 19: polygons whose pseudo p-value exceeds the threshold are classified 'NS' (not significant).
+        self.addParameter(QgsProcessingParameterNumber(self.SIGNIFICANCE,
+                                                       self.tr("Significance threshold of the Local Moran's I "
+                                                               "(pseudo p-value; empty: no threshold)"),
+                                                       type=Qgis.ProcessingNumberParameterType.Double,
+                                                       defaultValue=0.05, optional=True,
+                                                       minValue=0.0, maxValue=1.0))
         self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, self.tr('Spatial Autocorrelation Map'),
                                                             Qgis.ProcessingSourceType.VectorPolygon))
 
@@ -115,7 +124,10 @@ class LocalIndicatorSpatialA(VisualistAlgorithm):
         """
         output = QgsProcessingUtils.mapLayerFromString(self.dest_id, context)
         if output is not None:
-            renderers.MapRender(output).zscore('MORANS_Z' if self.lisa == 0 else 'GETISORD_Z')
+            if self.lisa == 0:
+                renderers.MapRender(output).lisa_clusters('MORANS_C', self.threshold)
+            else:
+                renderers.MapRender(output).zscore('GETISORD_Z')
 
         return {self.OUTPUT: self.dest_id}
 
@@ -131,6 +143,10 @@ class LocalIndicatorSpatialA(VisualistAlgorithm):
         self.lisa = self.parameterAsEnum(parameters, self.LISA, context)
         proximity = self.parameterAsEnum(parameters, self.W, context)
         neighbours = self.parameterAsInt(parameters, self.DISTANCE, context)
+        # Absent: the default threshold applies. Given empty (the 'Not set' of the dialog): no threshold.
+        threshold = parameters.get(self.SIGNIFICANCE, self.parameterDefinition(self.SIGNIFICANCE).defaultValue())
+        self.threshold = None if is_null(threshold) or threshold == '' else \
+            self.parameterAsDouble(parameters, self.SIGNIFICANCE, context)
 
         # add fields for local Moran Results
         fields = poly_source.fields()
@@ -145,6 +161,17 @@ class LocalIndicatorSpatialA(VisualistAlgorithm):
                                                     QgsFeatureSink.SinkFlag.RegeneratePrimaryKey)
         if sink is None:
             raise QgsProcessingException(self.invalidSinkError(parameters, self.OUTPUT))
+
+        # Polygons without geometry cannot have neighbours, and the shapefile reader of pysal fails on them
+        # ("struct.error: unpack requires a buffer of 44 bytes", issue #13): they are left out.
+        kept = [f.id() for f in poly_source.getFeatures(QgsFeatureRequest().setNoAttributes())
+                if f.hasGeometry() and not f.geometry().isEmpty()]
+        skipped = poly_source.featureCount() - len(kept)
+        if skipped:
+            feedback.pushWarning(self.tr('{} polygons have no geometry: they are left out').format(skipped))
+            poly_source = poly_source.materialize(QgsFeatureRequest().setFilterFids(kept))
+        if len(kept) < 2:
+            raise QgsProcessingException(self.tr('At least two polygons with a geometry are needed'))
 
         # Save in a temporary shapefile, of a name unique to this run, and load it with pysal
         temp_file = QgsProcessingUtils.generateTempFilename('lisa.shp', context)
@@ -216,7 +243,11 @@ class LocalIndicatorSpatialA(VisualistAlgorithm):
             attrs.append(float(results.z_sim[current]))
             if self.lisa == 0:
                 attrs.append(float(results.Is[current]))
-                attrs.append(cotype.get(int(results.q[current])))
+                p = float(results.p_sim[current])
+                if self.threshold is not None and not p <= self.threshold:  # NaN (islands) included
+                    attrs.append('NS')
+                else:
+                    attrs.append(cotype.get(int(results.q[current])))
             else:
                 attrs.append(float(results.Gs[current]))
             output_feature.setAttributes(attrs)

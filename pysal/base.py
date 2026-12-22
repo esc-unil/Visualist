@@ -1,6 +1,7 @@
 """
 Base information for pysal meta package
 """
+import importlib
 
 
 federation_hierarchy = {
@@ -51,15 +52,11 @@ class cached_property(object):
         return value
 
 def _installed_version(package):
+    # importlib instead of exec/eval (QGIS plugin repository security scan, rules B102 and B307)
     try:
-        exec(f'import {package}')
-    except ModuleNotFoundError:
-        v = 'NA'
-    try:
-        v = eval(f'{package}.__version__')
-    except AttributeError:
-        v = 'NA'
-    return v
+        return importlib.import_module(package).__version__
+    except (ImportError, AttributeError):
+        return 'NA'
 
 def _installed_versions():
     ver = {}

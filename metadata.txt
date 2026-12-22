@@ -11,7 +11,7 @@ name=Visualist
 qgisMinimumVersion=3.44
 qgisMaximumVersion=4.99
 description=Plugin for Crime Analysts
-version=1.1.0
+version=1.1.1
 author=Quentin Rossy
 email=quentin.rossy@unil.ch
 
@@ -23,7 +23,12 @@ repository=https://github.com/esc-unil/Visualist/
 
 # Recommended items:
 
-changelog=1.1.0
+changelog=1.1.1
+    - Spatial Autocorrelation Map: significance threshold for the Local Moran's I (0.05 by default); polygons above it are classified NS, and the map shows the classes HH, HL, LH, LL and NS (issue #19)
+    - Spatial Autocorrelation Map: polygons without geometry are left out instead of stopping the algorithm (issue #13)
+    - No more exec/eval or git subprocess in the bundled pysal (plugin repository security scan)
+    - Meeting Points Analysis: Qt6 enum names
+    1.1.0
     - One version for QGIS 3.44 LTR and QGIS 4 (issue #20, thanks to smblnts21 for the first patch)
     - QGIS 4.4: the plugin loads again (processing.algs no longer exists)
     - The plugin loads again (module name case)
