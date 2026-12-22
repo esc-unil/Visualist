@@ -1,7 +1,7 @@
 from builtins import str
 from builtins import object
-from PyQt5.QtCore import *
-from PyQt5.QtGui import *
+from qgis.PyQt.QtCore import *
+from qgis.PyQt.QtGui import *
 from qgis.core import *
 
 from datetime import datetime
@@ -39,7 +39,7 @@ class temporalAnalyser(object):
         self.dataId = layer.id()
 
     def tr(self, text, context = "temporalAnalyser"):
-        return QApplication.translate(context, text)
+        return QCoreApplication.translate(context, text)
 
     def setLayer(self, layer):
         self.dataLayer = layer

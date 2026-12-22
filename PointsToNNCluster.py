@@ -26,20 +26,15 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-15'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
+import math
 
-__revision__ = '$Format:%H$'
-
-import math, operator
-
-from qgis.PyQt.QtCore import QVariant
-from qgis.core import (QgsField,
+from qgis.PyQt.QtCore import QMetaType
+from qgis.core import (Qgis,
+                       QgsField,
                        QgsFeatureSink,
                        QgsFeature,
                        QgsGeometry,
                        QgsRectangle,
-                       QgsWkbTypes,
-                       QgsProcessing,
                        QgsProcessingException,
                        QgsProcessingParameterNumber,
                        QgsProcessingParameterDistance,
@@ -52,6 +47,8 @@ from qgis.core import (QgsField,
 
 from .visualist_alg import VisualistAlgorithm
 from .utils import renderers
+from .utils.common import first_point, random_mean_distance
+
 
 class PointsToNNCluster(VisualistAlgorithm):
     dest_id = None  # Save a reference to the output layer id
@@ -62,169 +59,136 @@ class PointsToNNCluster(VisualistAlgorithm):
 
     def __init__(self):
         super().__init__()
+
     def name(self):
         return 'nearestneighboursmap'
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS,
-                                            self.tr('Points'), [QgsProcessing.TypeVectorPoint]))
-
-        self.addParameter(QgsProcessingParameterDistance(self.DIST,
-                                            self.tr('Maximum distance between points'),
-                                            parentParameterName=self.POINTS,
-                                            defaultValue=100))
-
-        self.addParameter(QgsProcessingParameterNumber(self.COUNT,
-                                            self.tr('Minimum size of the clusters'),
-                                            defaultValue=10))
-
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT,
-                                            self.tr('Nearest Neighbours Clusters Map'), QgsProcessing.TypeVectorLine))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS, self.tr('Points'),
+                                                              [Qgis.ProcessingSourceType.VectorPoint]))
+        self.addParameter(QgsProcessingParameterDistance(self.DIST, self.tr('Maximum distance between points'),
+                                                         parentParameterName=self.POINTS, defaultValue=100,
+                                                         minValue=0))
+        self.addParameter(QgsProcessingParameterNumber(self.COUNT, self.tr('Minimum size of the clusters'),
+                                                       type=Qgis.ProcessingNumberParameterType.Integer,
+                                                       defaultValue=10, minValue=1))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, self.tr('Nearest Neighbours Clusters Map'),
+                                                            Qgis.ProcessingSourceType.VectorPolygon))
 
     def postProcessAlgorithm(self, context, feedback):
         """
         PostProcessing Tasks to define the Symbology
         """
         output = QgsProcessingUtils.mapLayerFromString(self.dest_id, context)
-        r = renderers.MapRender(output)
-        r.choropleth("COUNT")
+        if output is not None:
+            renderers.MapRender(output).choropleth("COUNT")
 
         return {self.OUTPUT: self.dest_id}
 
     def processAlgorithm(self, parameters, context, feedback):
-
         point_source = self.parameterAsSource(parameters, self.POINTS, context)
         if point_source is None:
             raise QgsProcessingException(self.invalidSourceError(parameters, self.POINTS))
 
-        self.layer = point_source
-        self.index = QgsSpatialIndex()
-        for feat in point_source.getFeatures():
-            self.index.addFeature(feat)
-
         self.d = self.parameterAsDouble(parameters, self.DIST, context)
-        self.thresh = self.parameterAsDouble(parameters, self.COUNT, context)
+        self.thresh = self.parameterAsInt(parameters, self.COUNT, context)
 
-        rand_dist = self.randDist(point_source)
-        feedback.pushWarning(self.tr('Expected mean distance between points if the distribution was random: {}'.format(rand_dist)))
+        rand_dist = random_mean_distance(point_source)
+        feedback.pushWarning(self.tr('Expected mean distance between points if the distribution was random: {}')
+                             .format(rand_dist))
         if self.d < rand_dist:
             feedback.pushWarning(self.tr('You should consider to increase the distance between points parameter'))
 
-
         fields = QgsFields()
-        fields.append(QgsField("fid", QVariant.Int, "int", 9, 0))
-        fields.append(QgsField("AREA", QVariant.Int, "int", 9, 0))
-        fields.append(QgsField("COUNT", QVariant.Int, "int", 9, 0))
-        (self.sink, self.dest_id) = self.parameterAsSink(parameters, self.OUTPUT, context,
-                                               fields, QgsWkbTypes.Polygon,
-                                               point_source.sourceCrs(),
-                                               QgsFeatureSink.RegeneratePrimaryKey)
-        if self.sink is None:
+        fields.append(QgsField("fid", QMetaType.Type.Int, "int", 9, 0))
+        fields.append(QgsField("AREA", QMetaType.Type.Int, "int", 9, 0))
+        fields.append(QgsField("COUNT", QMetaType.Type.Int, "int", 9, 0))
+        (sink, self.dest_id) = self.parameterAsSink(parameters, self.OUTPUT, context,
+                                                    fields, Qgis.WkbType.Polygon, point_source.sourceCrs(),
+                                                    QgsFeatureSink.SinkFlag.RegeneratePrimaryKey)
+        if sink is None:
             raise QgsProcessingException(self.invalidSinkError(parameters, self.OUTPUT))
 
-
-        self.groups = []
-        self.nndist = {}
-        self.nndistcount = {}
-        feedback.setProgressText(self.tr('Detection of the near neighbors within a distance of {}'.format(self.d)))
-        features = point_source.getFeatures()
-        total = 100.0 / point_source.featureCount() if point_source.featureCount() else 0
-        for current, feat in enumerate(features):
+        # Points kept in memory (earlier versions read each neighbour again from the layer)
+        self.points = {}
+        index = QgsSpatialIndex()
+        for feat in point_source.getFeatures(QgsFeatureRequest().setNoAttributes()):
             if feedback.isCanceled():
-                break
-            points = self.getPoints(feat)
-            if points is not None:
-                self.nndist[feat.id()] = points
-                self.nndistcount[feat.id()] = len(points)
+                return {}
+            point = first_point(feat.geometry())
+            if point is None:
+                continue
+            self.points[feat.id()] = point
+            index.addFeature(feat.id(), QgsRectangle(point.x(), point.y(), point.x(), point.y()))
+
+        feedback.setProgressText(self.tr('Detection of the near neighbors within a distance of {}').format(self.d))
+        self.nndist = {}  # point id -> set of the ids of its neighbours (itself included)
+        total = 100.0 / len(self.points) if self.points else 0
+        for current, (fid, p) in enumerate(self.points.items()):
+            if feedback.isCanceled():
+                return {}
+            raw = index.intersects(QgsRectangle(p.x() - self.d, p.y() - self.d, p.x() + self.d, p.y() + self.d))
+            if len(raw) >= self.thresh:
+                self.nndist[fid] = set(j for j in raw if p.distance(self.points[j]) <= self.d)
             feedback.setProgress(int(current * total))
+
         feedback.setProgressText(self.tr('Calculation of clusters'))
-        self.recurse(feedback)
+        self.groups = self.findGroups(feedback)
         feedback.setProgressText(self.tr('Creation of the layer'))
-        self.setClusters(feedback)
+        self.setClusters(sink, feedback)
 
         return {self.OUTPUT: self.dest_id}
 
-    def getPoints(self, feat):
-        p = feat.geometry().asPoint()
-        ext = QgsRectangle(p.x()-self.d,
-                        p.y()-self.d,
-                        p.x()+self.d,
-                        p.y()+self.d)
-        rawList = self.index.intersects(ext)
-        if rawList is None:
-            return None
-        nlist = []
-        if len(rawList) >= self.thresh:
-            for featid in rawList:
-                f = next(self.layer.getFeatures(QgsFeatureRequest(featid)))
-                dist = feat.geometry().distance(f.geometry())
-                if dist <= self.d:
-                    nlist.append(f.id())
-            return nlist
-        else:
-            return None
+    def findGroups(self, feedback):
+        """Repeatedly takes the point with the most neighbours as a group, and removes its neighbours.
 
-    def recurse(self, feedback):
-        if feedback.isCanceled():
-            return
-        if len(self.nndistcount) <= 0:
-            return
-        maxid = max(iter(self.nndistcount.items()), key=operator.itemgetter(1))[0]
-        listid = self.nndist[maxid]
-        if len(listid) < self.thresh:
-            return
-        self.plist = []
-        for featid in listid:
-            feat = next(self.layer.getFeatures(QgsFeatureRequest(featid)))
-            self.plist.append(feat.geometry().asPoint())
-        for featid in listid.copy():
-            if featid in self.nndistcount:
-                del self.nndistcount[featid]
-                del self.nndist[featid]
-            for k, v in self.nndist.items():
-                if featid in v:
-                    self.nndistcount[k] -= 1
-                    self.nndist[k].remove(featid)
-        self.groups.append(self.plist)
-        self.recurse(feedback)
+        A loop (and not a recursion, which stopped at the Python recursion limit) with a reverse index,
+        for the same groups as before.
+        """
+        contains = {}  # point id -> ids of the points whose neighbour list contains it
+        for k, neighbours in self.nndist.items():
+            for j in neighbours:
+                contains.setdefault(j, set()).add(k)
+        groups = []
+        while self.nndist and not feedback.isCanceled():
+            maxid = max(self.nndist.items(), key=lambda item: len(item[1]))[0]
+            listid = sorted(self.nndist[maxid])
+            if len(listid) < self.thresh:
+                break
+            groups.append([self.points[fid] for fid in listid])
+            for fid in listid:
+                self.nndist.pop(fid, None)
+                for k in contains.pop(fid, ()):
+                    if k in self.nndist:
+                        self.nndist[k].discard(fid)
+        return groups
 
-    def setClusters(self, feedback):
-        #Get the center of each groups and check if some point are in the wrong group
-        centers = []
-        clusters = []
-        for group in self.groups:
-            geom = QgsGeometry.fromMultiPointXY(group)
-            centers.append(geom.centroid().asPoint())
-            clusters.append([])
+    def setClusters(self, sink, feedback):
+        # Get the center of each groups and check if some point are in the wrong group
+        centers = [QgsGeometry.fromMultiPointXY(group).centroid().asPoint() for group in self.groups]
+        clusters = [[] for _ in self.groups]
         for group in self.groups:
             for point in group:
-                minDist = None
-                for i in range(0,len(centers)):
-                    dist = self.pointDist(centers[i], point)
-                    if minDist is None:
-                        minDist = dist
-                        index = i
-                    elif dist < minDist:
-                        minDist = dist
-                        index = i
-                clusters[index].append(point)
-        #Create symbology and add features
-        for id, cluster in enumerate(clusters):
-            geom = QgsGeometry.fromMultiPointXY(cluster)
-            cHull = geom.convexHull()
-            buffer = cHull.buffer(10, 3)
+                distances = [point.sqrDist(c) for c in centers]
+                clusters[distances.index(min(distances))].append(point)
+        # Create symbology and add features
+        buffer_distance = self.d / 10.0  # 10 map units for the default distance of 100
+        fid = 0
+        for cluster in clusters:
+            if feedback.isCanceled():
+                return
+            if not cluster:
+                continue
+            hull = QgsGeometry.fromMultiPointXY(cluster).convexHull()
             feat = QgsFeature()
-            feat.setAttributes([id, cHull.area(), int(len(cluster))])
-            feat.setGeometry(buffer)
-            self.sink.addFeature(feat, QgsFeatureSink.FastInsert)
-            # feedback.pushInfo('addFeature: {} / {} points'.format(cHull, len(cluster)))
+            feat.setAttributes([fid, int(round(hull.area())), len(cluster)])
+            feat.setGeometry(hull.buffer(buffer_distance, 3))
+            sink.addFeature(feat, QgsFeatureSink.Flag.FastInsert)
+            fid += 1
 
     # Euclidian Distance
     def pointDist(self, p1, p2):
-        return math.sqrt(math.pow(p1.x()-p2.x(), 2)+math.pow(p1.y()-p2.y(), 2))
+        return math.sqrt(math.pow(p1.x() - p2.x(), 2) + math.pow(p1.y() - p2.y(), 2))
 
     def randDist(self, source):
-        ext = source.sourceExtent()
-        A = ext.height()*ext.width()
-        n = source.featureCount()
-        return int(round(0.5*math.sqrt(A/n)))
+        return random_mean_distance(source)

@@ -125,7 +125,7 @@ def _get_angles(points, n_coords_per_geom):
 
 
 def isoperimetric_quotient(collection):
-    """
+    r"""
     The Isoperimetric quotient, defined as the ratio of a polygon's area to the
     area of the equi-perimeter circle.
 
@@ -406,7 +406,7 @@ def form_factor(collection, height):
 
 
 def moment_of_inertia(collection):
-    """
+    r"""
     Computes the moment of inertia of the polygon.
 
     This treats each boundary point as a point-mass of 1.
@@ -455,7 +455,7 @@ def nmi(collection):
 
 
 def second_areal_moment(collection):
-    """
+    r"""
     Using equation listed on en.wikipedia.org/Second_Moment_of_area, the second
     moment of area is actually the cross-moment of area between the X and Y
     dimensions:

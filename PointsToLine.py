@@ -26,43 +26,49 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-15'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
+import os
+import re
+import unicodedata
 
-__revision__ = '$Format:%H$'
-
-import os, re, unicodedata
-
+from qgis.PyQt.QtCore import QMetaType
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtCore import QVariant
-from qgis.core import (QgsField,
+from qgis.core import (Qgis,
+                       QgsField,
                        QgsFeatureSink,
                        QgsFeature,
                        QgsGeometry,
                        QgsRectangle,
-                       QgsProcessing,
                        QgsProcessingException,
                        QgsProcessingParameterDistance,
                        QgsProcessingParameterFeatureSink,
                        QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterString,
                        QgsProcessingParameterField,
-                       QgsProcessingParameterDefinition,
                        QgsFields,
                        QgsProcessingUtils,
                        QgsFeatureRequest,
                        QgsCoordinateTransform,
-                       QgsStringUtils,
-                       QgsMessageLog)
+                       QgsSpatialIndex,
+                       QgsStringUtils)
 
-from .visualist_alg import VisualistAlgorithm
+from .visualist_alg import VisualistAlgorithm, PLUGIN_DIR
 from .utils import renderers
+from .utils.common import first_point, is_null
 
-#Convenient function to debug
-NAME = "Visualist"
-log = lambda m: QgsMessageLog.logMessage(m, NAME)
+# SK: words removed from the street names before the Levenshtein comparison
+NOISE = re.compile(r"(?<![a-z])rue|av\.|avenue|(?<![a-z])bd(?![a-z])|boulevard|ch\.|chemin|(?<![a-z])rte|route|^q\.|"
+                   r"quai|quartier|passage|(?<![a-z])voie|(?<![a-z])allee|rlle|(?<![a-z])[dl][aeu]s*(?![a-z])|bis|"
+                   r"[0-9]+[a-z]|[0-9]+|d\'|l\'|(?<![a-z])[a-z]{1}(?![a-z])|cff")
 
-def count_iterable(i):
-    return sum(1 for e in i)
+
+def apply_style(line_layer, point_layer, field_name):
+    """Symbology of the graduated lines map (also used by the segmented version)."""
+    if line_layer is not None:
+        renderers.MapRender(line_layer).prop(field_name, type=renderers.LINE)
+    if point_layer is not None:
+        renderers.MapRender(point_layer).prop(field_name, color=QColor(255, 85, 0))
+        point_layer.loadNamedStyle(os.path.join(PLUGIN_DIR, "utils", "styles", "asLine.qml"))
+        point_layer.triggerRepaint()
 
 
 class PointsToLine(VisualistAlgorithm):
@@ -82,79 +88,59 @@ class PointsToLine(VisualistAlgorithm):
         return 'graduatedlinemap'
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterFeatureSource(self.LINES,
-                                            self.tr('Lines'),
-                                            types=[QgsProcessing.TypeVectorLine],
-                                            defaultValue=None))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.LINES, self.tr('Lines'),
+                                                              types=[Qgis.ProcessingSourceType.VectorLine]))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS, self.tr('Points'),
+                                                              types=[Qgis.ProcessingSourceType.VectorPoint]))
+        # The distance is measured in the coordinate system of the lines.
+        self.addParameter(QgsProcessingParameterDistance(self.DIST, self.tr('Maximum distance to the line'),
+                                                         parentParameterName=self.LINES, defaultValue=100,
+                                                         minValue=0))
 
-        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS,
-                                            self.tr('Points'),
-                                            types=[QgsProcessing.TypeVectorPoint],
-                                            defaultValue=None))
+        lroad_field = QgsProcessingParameterField(self.LINES_ROAD_NAMES, self.tr('Names of roads in lines'),
+                                                  type=Qgis.ProcessingFieldParameterDataType.String,
+                                                  parentLayerParameterName=self.LINES,
+                                                  allowMultiple=False, defaultValue=None, optional=True)
+        lroad_field.setFlags(lroad_field.flags() | Qgis.ProcessingParameterFlag.Advanced)
+        self.addParameter(lroad_field)
 
-        self.addParameter(QgsProcessingParameterDistance(self.DIST,
-                                                    self.tr('Maximum distance to the line'),
-                                                    parentParameterName=self.POINTS,
-                                                    defaultValue=100))
-
-        lroad_fied = QgsProcessingParameterField(self.LINES_ROAD_NAMES,
-                                            self.tr('Names of roads in lines'),
-                                            type=QgsProcessingParameterField.String,
-                                            parentLayerParameterName=self.LINES,
-                                            allowMultiple=False, defaultValue=None, optional=True)
-        lroad_fied.setFlags(lroad_fied.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
-        self.addParameter(lroad_fied)
-
-        proad_field = QgsProcessingParameterField(self.POINTS_ROAD_NAMES,
-                                    self.tr('Names of roads in points'),
-                                    type=QgsProcessingParameterField.String,
-                                    parentLayerParameterName=self.POINTS,
-                                    allowMultiple=False, defaultValue=None, optional=True)
-        proad_field.setFlags(proad_field.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        proad_field = QgsProcessingParameterField(self.POINTS_ROAD_NAMES, self.tr('Names of roads in points'),
+                                                  type=Qgis.ProcessingFieldParameterDataType.String,
+                                                  parentLayerParameterName=self.POINTS,
+                                                  allowMultiple=False, defaultValue=None, optional=True)
+        proad_field.setFlags(proad_field.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(proad_field)
 
         count_field = QgsProcessingParameterString(self.FIELD, self.tr('Count field name'), defaultValue='NUMPOINTS')
-        count_field.setFlags(count_field.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        count_field.setFlags(count_field.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(count_field)
 
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_LINE,
-                                                    self.tr('Graduated Lines Map'), QgsProcessing.TypeVectorLine))
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_POINT,
-                                                    self.tr('Points linked to Line Map'), QgsProcessing.TypeVectorPoint))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_LINE, self.tr('Graduated Lines Map'),
+                                                            Qgis.ProcessingSourceType.VectorLine))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_POINT, self.tr('Points linked to Line Map'),
+                                                            Qgis.ProcessingSourceType.VectorPoint))
 
     def postProcessAlgorithm(self, context, feedback):
         """
         PostProcessing Tasks to define the Symbology
         """
-        output = QgsProcessingUtils.mapLayerFromString(self.dest_id, context)
-        r = renderers.MapRender(output)
-        r.prop(self.field_name, type=renderers.LINE)
-
-        output = QgsProcessingUtils.mapLayerFromString(self.dest_id_point, context)
-        r = renderers.MapRender(output)
-        r.prop(self.field_name, color = QColor(255,85,0))
-        path = os.path.join(os.path.abspath(os.path.dirname(__file__)), "utils/styles/asLine.qml")
-        feedback.pushInfo('Load symbology from file: {})'.format(path))
-        output.loadNamedStyle(path)
-        output.triggerRepaint()
-        return {self.OUTPUT_LINE: self.dest_id}
+        apply_style(QgsProcessingUtils.mapLayerFromString(self.dest_id, context),
+                    QgsProcessingUtils.mapLayerFromString(self.dest_id_point, context),
+                    self.field_name)
+        return {self.OUTPUT_LINE: self.dest_id, self.OUTPUT_POINT: self.dest_id_point}
 
     # SK: Pre-traitement pour distance de Levenshtein
-    def NameClean(self, address, feedback):
-        noise = re.compile("(?<![a-z])rue|av\.|avenue|(?<![a-z])bd(?![a-z])|boulevard|ch\.|chemin|(?<![a-z])rte|route|^q\.|quai|quartier|passage|(?<![a-z])voie|(?<![a-z])allee|rlle|(?<![a-z])[dl][aeu]s*(?![a-z])|bis|[0-9]+[a-z]|[0-9]+|d\'|l\'|(?<![a-z])[a-z]{1}(?![a-z])|cff")
-        i = 1 if len(str(address).split("/",2)[0]) == 0 else 0
-        n = ' '.join(str(address).split("/",2)[i].split())
-        n = ' '.join(n.split())
-        n = n.lower().replace('-',' ').replace('pl.','place').replace(',',' ').replace('"',' ')
-        #    n = unicodedata.normalize("NFD", unicode(n,"Utf-8")).encode("ascii", "ignore")
-        if type(n) is str: # test erreur certaines lignes non unicode depuis QGIS
-            n = unicodedata.normalize("NFKD", n).encode("ascii", "ignore") #'ignore' : supprime le caractere s'il y a une erreur
-        else:
-            n = unicodedata.normalize("NFKD", str(n,"Utf-8")).encode("ascii", "ignore") #pour les chaines vides
-            feedback.pushInfo('Non-unicode line: {}'.format(address))
-        n = re.sub(noise, '', n.decode('ascii'), count=0, flags=0)
-        n = ' '.join(sorted(n.split(), key=str.lower))
-        return n
+    def NameClean(self, address, feedback=None):
+        if is_null(address):
+            return ''
+        address = str(address)
+        parts = address.split("/", 2)
+        i = 1 if len(parts[0]) == 0 and len(parts) > 1 else 0
+        n = ' '.join(parts[i].split())
+        n = n.lower().replace('-', ' ').replace('pl.', 'place').replace(',', ' ').replace('"', ' ')
+        n = unicodedata.normalize("NFKD", n).encode("ascii", "ignore").decode('ascii')
+        n = re.sub(NOISE, '', n)
+        return ' '.join(sorted(n.split(), key=str.lower))
 
     def processAlgorithm(self, parameters, context, feedback):
         line_source = self.parameterAsSource(parameters, self.LINES, context)
@@ -166,218 +152,169 @@ class PointsToLine(VisualistAlgorithm):
             raise QgsProcessingException(self.invalidSourceError(parameters, self.POINTS))
 
         distance = self.parameterAsDouble(parameters, self.DIST, context)
+        max_sqr_dist = distance * distance
         field_rn_line = self.parameterAsString(parameters, self.LINES_ROAD_NAMES, context)
         field_rn_point = self.parameterAsString(parameters, self.POINTS_ROAD_NAMES, context)
-        if field_rn_line:
-            feedback.pushInfo('Calculation with Levenshtein matching between \'{}\' (lines) and \'{}\' (points)'.format(field_rn_line, field_rn_point))
-            field_rn_line_index = line_source.fields().lookupField(field_rn_line)
-            if field_rn_point is None:
-                raise QgsProcessingException(self.invalidSourceError(parameters, self.POINTS_ROAD_NAMES))
-        if field_rn_point:
-            field_rn_point_index = point_source.fields().lookupField(field_rn_point)
-            # raise QgsProcessingException(self.invalidSourceError(parameters, self.POINTS_ROAD_NAMES))
+        field_rn_line_index = line_source.fields().lookupField(field_rn_line) if field_rn_line else -1
+        field_rn_point_index = point_source.fields().lookupField(field_rn_point) if field_rn_point else -1
+        use_names = field_rn_line_index >= 0 and field_rn_point_index >= 0
+        if field_rn_line_index >= 0 and field_rn_point_index < 0:
+            feedback.pushWarning(self.tr('Names of roads are given for the lines but not for the points: '
+                                         'the points are linked to the nearest line only'))
+        if use_names:
+            feedback.pushInfo('Calculation with Levenshtein matching between \'{}\' (lines) and \'{}\' (points)'
+                              .format(field_rn_line, field_rn_point))
 
         field_name = self.parameterAsString(parameters, self.FIELD, context)
         self.field_name = field_name
 
+        # Output for lines: the fields of the lines, the count, and 'fid' (id of the line) if absent.
         fields = line_source.fields()
-        fields.append(QgsField(field_name, QVariant.LongLong))
+        if fields.lookupField(field_name) < 0:
+            fields.append(QgsField(field_name, QMetaType.Type.LongLong))
         field_count_index = fields.lookupField(field_name)
-        if fields.lookupField('fid') < 0:
-            fields.append(QgsField('fid', QVariant.Int))
+        add_fid = fields.lookupField('fid') < 0
+        if add_fid:
+            fields.append(QgsField('fid', QMetaType.Type.Int))
         field_id_index = fields.lookupField('fid')
 
         fields_point = QgsFields()
-        fields_point.append(QgsField("fid", QVariant.Int, "int", 9, 0))
-        fields_point.append(QgsField("line_id", QVariant.Int, "int", 9, 0))
-        fields_point.append(QgsField(self.field_name, QVariant.LongLong))
-        field_point_count_index = fields_point.lookupField(field_name)
-        field_point_id_index = fields_point.lookupField('fid')
-        field_point_lid_index = fields_point.lookupField('line_id')
-        if field_rn_point:
-            fields_point.append(QgsField(field_rn_point, QVariant.String))
-            field_point_rname_index = fields_point.lookupField(field_rn_point)
-            fields_point.append(QgsField(field_rn_point+"_levenshtein", QVariant.String))
-            field_point_rname_clean_index = fields_point.lookupField(field_rn_point+"_levenshtein")
+        fields_point.append(QgsField("fid", QMetaType.Type.Int, "int", 9, 0))
+        fields_point.append(QgsField("line_id", QMetaType.Type.Int, "int", 9, 0))
+        fields_point.append(QgsField(field_name, QMetaType.Type.LongLong))
+        if field_rn_point_index >= 0:
+            fields_point.append(QgsField(field_rn_point, QMetaType.Type.QString))
+            fields_point.append(QgsField(field_rn_point + "_levenshtein", QMetaType.Type.QString))
 
-        (self.sink, self.dest_id) = self.parameterAsSink(parameters, self.OUTPUT_LINE, context,
-                                               fields, line_source.wkbType(), line_source.sourceCrs(), QgsFeatureSink.RegeneratePrimaryKey)
-        if self.sink is None:
+        (sink, self.dest_id) = self.parameterAsSink(parameters, self.OUTPUT_LINE, context,
+                                                         fields, line_source.wkbType(), line_source.sourceCrs(),
+                                                         QgsFeatureSink.SinkFlag.RegeneratePrimaryKey)
+        if sink is None:
             raise QgsProcessingException(self.invalidSinkError(parameters, self.OUTPUT_LINE))
 
-        (self.sink_point, self.dest_id_point) = self.parameterAsSink(parameters, self.OUTPUT_POINT, context,
-                                               fields_point, point_source.wkbType(), point_source.sourceCrs(), QgsFeatureSink.RegeneratePrimaryKey)
-        if self.sink_point is None:
+        (sink_point, self.dest_id_point) = self.parameterAsSink(parameters, self.OUTPUT_POINT, context,
+                                                                     fields_point, Qgis.WkbType.Point,
+                                                                     point_source.sourceCrs(),
+                                                                     QgsFeatureSink.SinkFlag.RegeneratePrimaryKey)
+        if sink_point is None:
             raise QgsProcessingException(self.invalidSinkError(parameters, self.OUTPUT_POINT))
 
-        #Calculate Proportional Symbol Map
-        features = point_source.getFeatures()
-        total = 100.0 / point_source.featureCount() if point_source.featureCount() else 0
+        # 1. Events grouped by location (proportional symbols)
         feedback.setProgressText(self.tr('Create a Proportional Symbols Map with points'))
-        points = {}
-        for current, point_feature in enumerate(features):
+        n = point_source.featureCount()
+        total = 100.0 / n if n else 0
+        points = {}  # key: (x, y) ; value: [QgsPointXY, number of events, road name]
+        request = QgsFeatureRequest()
+        if field_rn_point_index >= 0:
+            request.setSubsetOfAttributes([field_rn_point_index])
+        else:
+            request.setNoAttributes()
+        for current, point_feature in enumerate(point_source.getFeatures(request)):
             if feedback.isCanceled():
                 break
-            point = point_feature.geometry().asPoint()
-            idList = []
-            key = str(point.x()) + "_" + str(point.y())
+            point = first_point(point_feature.geometry())
+            if point is None:
+                continue
+            key = (point.x(), point.y())
+            name = point_feature[field_rn_point_index] if field_rn_point_index >= 0 else None
             if key in points:
-                idList = points[key][1]
-            idList.append(point_feature.id())
-            points[key] = [point, idList]
-            if field_rn_point:
-                points[key].append(point_feature[field_rn_point_index])
-        for i, key in enumerate(points):
-            if feedback.isCanceled():
-                break
-            point = points[key][0]
-            output_feature = QgsFeature()
-            inGeom = QgsGeometry()
-            output_feature.setGeometry(inGeom.fromPointXY(point))
-            attrs = [i, None, len(points[key][1])]
-            if field_rn_point:
-                attrs.append(points[key][2])
-                attrs.append(self.NameClean(points[key][2], feedback))
-            output_feature.setAttributes(attrs)
-            self.sink_point.addFeature(output_feature, QgsFeatureSink.FastInsert)
-            feedback.setProgress(int(current * total))
-
-
-        #Calculate Graduated Line Map
-        prop_point_source = QgsProcessingUtils.mapLayerFromString(self.dest_id_point, context)
-        prop_point_source.startEditing()
-        segList = {}
-        t = QgsCoordinateTransform(point_source.sourceCrs(), line_source.sourceCrs(), context.transformContext())
-        request = QgsFeatureRequest().setFilterRect(t.transform(line_source.sourceExtent(), QgsCoordinateTransform.ReverseTransform))
-        count = count_iterable(prop_point_source.getFeatures(request))
-        total = 100.0 / count if count else 0
-        feedback.setProgressText(self.tr('Calculate the number points for each segment'))
-        for current, point_feature in enumerate(prop_point_source.getFeatures(request)):
-            if feedback.isCanceled():
-                break
-            minDist = None
-            minFeatId = None
-            point = point_feature.geometry().asPoint()
-            point = t.transform(point)
-            pointBox = QgsRectangle(
-                point.x()-distance,
-                point.y()-distance,
-                point.x()+distance,
-                point.y()+distance
-            )
-            request = QgsFeatureRequest().setFilterRect(pointBox)
-
-            if field_rn_line:
-                # récupérer le nom de la rue pour feat
-                pointRoadName = point_feature[field_point_rname_index]
-                #Première boucle pour identifier la rue qui match le mieux
-                bestMatchingFeats = None
-                matchingScores = {}
-                bestMatchingScore = None
-                #SK : pre-traitement du point
-                pointRoadNameClean = self.NameClean(pointRoadName, feedback)
-                if pointRoadNameClean != '': # verifie qu'il y a bien un nom de rue pour le point
-                    minDist = None
-                    for line_feature in line_source.getFeatures(request):
-                        # feedback.pushInfo('Line: {}'.format(line_feature))
-                        if feedback.isCanceled():
-                            break
-                        # récupérer le nom de la rue pour inFeat
-                        lineRoadName = line_feature[field_rn_line_index]
-                        # SK: pre-traitement segment
-                        lineRoadNameClean = self.NameClean(lineRoadName, feedback)
-                        if pointRoadNameClean == '': # verifie qu'il y a bien un nom de rue pour la ligne
-                            continue
-                        # SK: Calcul de la distance de Levenshtein
-                        matchScore = QgsStringUtils.levenshteinDistance(pointRoadNameClean,lineRoadNameClean)
-                        if matchScore is not None:
-                            #on stock tous les scores dans un dictionnaire que l'on interrogera plus tard avec le meilleur score
-                            #on stock la liste des feature pour chaque score
-                            if matchScore in matchingScores:
-                                matchingScores[matchScore].append(line_feature)
-                            else:
-                                matchingScores[matchScore] = [line_feature]
-                            #On identifie le meilleur score dans la boucle
-                            if bestMatchingScore is None or matchScore < bestMatchingScore:
-                                bestMatchingScore = matchScore
-                        #QR : compute minDist in case MatchingScore is empty
-                        geom = line_feature.geometry()
-                        dist = geom.closestSegmentWithContext(point) #closestVertex
-                        if minDist == None or dist[0] < minDist:
-                            minDist = dist[0]
-                            minFeatId = line_feature.id()
-                    #On récupère la liste des segments qui ont le meilleur matching
-                    if bestMatchingScore is None: #Gestion erreur inconnue
-                        if minFeatId is not None:
-                            feedback.pushInfo('No matching line for {} at line: {} (closest road id used: {})'.format(pointRoadName, current, minFeatId))
-                    else:
-                        bestMatchingFeats = matchingScores[bestMatchingScore]
-                        #réutiliser ici la liste "bestMatchingFeats" pour assurer que les 2 conditions soient prises en compte : matchingName + distance la plus courte
-                        minDist = None
-                        oldFeatId = minFeatId
-                        minFeatId = None
-                        for line_feature in bestMatchingFeats:
-                            geom = line_feature.geometry()
-                            dist = geom.closestSegmentWithContext(point) #closestVertex
-                            if minDist == None or dist[0] < minDist:
-                                minDist = dist[0]
-                                minFeatId = line_feature.id()
-                        # if oldFeatId != minFeatId:
-                        #     feedback.pushInfo('Line change based on name {} - {} for {})'.format(oldFeatId, minFeatId, pointRoadName))
-
-                else: # si le champ nom est vide
-                    minDist = None
-                    minFeatId = None
-                    # passe au calcul juste sur la distance
-                    for line_feature in line_source.getFeatures(request):
-                        # feedback.pushInfo('Line: {}'.format(line_feature))
-                        if feedback.isCanceled():
-                            break
-                        geom = line_feature.geometry()
-                        dist = geom.closestSegmentWithContext(point) #closestVertex
-                        if minDist == None or dist[0] < minDist:
-                            minDist = dist[0]
-                            minFeatId = line_feature.id()
-                    feedback.pushInfo('Cleaned address is Empty for {} at line {} (closest road id used: {})'.format(pointRoadName, current, minFeatId))
-
-                    #FIN
+                points[key][1] += 1
+                if is_null(points[key][2]) and not is_null(name):
+                    points[key][2] = name
             else:
-                for line_feature in line_source.getFeatures(request):
-                    # feedback.pushInfo('Line: {}'.format(line_feature))
-                    if feedback.isCanceled():
-                        break
-                    geom = line_feature.geometry()
-                    dist = geom.closestSegmentWithContext(point) #closestVertex
-                    if minDist == None or dist[0] < minDist:
-                        minDist = dist[0]
-                        minFeatId = line_feature.id()
-
-            if minFeatId is not None:
-                if minFeatId in segList:
-                    segList[minFeatId]["TOT"] += point_feature[field_point_count_index]
-                else:
-                    segList[minFeatId] = {"TOT" : point_feature[field_point_count_index]}
-                prop_point_source.changeAttributeValue(point_feature.id(), field_point_lid_index, minFeatId)
+                points[key] = [point, 1, name]
             feedback.setProgress(int(current * total))
-        prop_point_source.commitChanges()
-        if len(segList) == 0:
-            feedback.reportError(self.tr('No match between points and lines layers'), fatalError=True)
-            return {}
 
+        # 2. Lines kept in memory, with a spatial index and their cleaned names
+        feedback.setProgressText(self.tr('Index the lines'))
+        line_geoms = {}
+        line_names = {}
+        index = QgsSpatialIndex()
+        line_request = QgsFeatureRequest()
+        if field_rn_line_index >= 0:
+            line_request.setSubsetOfAttributes([field_rn_line_index])
+        else:
+            line_request.setNoAttributes()
+        for line_feature in line_source.getFeatures(line_request):
+            if feedback.isCanceled():
+                break
+            if not line_feature.hasGeometry():
+                continue
+            line_geoms[line_feature.id()] = line_feature.geometry()
+            if use_names:
+                line_names[line_feature.id()] = self.NameClean(line_feature[field_rn_line_index])
+            index.addFeature(line_feature)
+
+        # 3. Each location is linked to a line within the maximum distance
+        feedback.setProgressText(self.tr('Calculate the number points for each segment'))
+        t = QgsCoordinateTransform(point_source.sourceCrs(), line_source.sourceCrs(), context.transformContext())
+        segList = {}
+        point_line = {}
+        unmatched = 0
+        total = 100.0 / len(points) if points else 0
+        for current, (key, (point, count, name)) in enumerate(points.items()):
+            if feedback.isCanceled():
+                break
+            p = t.transform(point)
+            box = QgsRectangle(p.x() - distance, p.y() - distance, p.x() + distance, p.y() + distance)
+            candidates = []  # (squared distance, line id), only within the maximum distance
+            for fid in index.intersects(box):
+                sqr_dist = line_geoms[fid].closestSegmentWithContext(p)[0]
+                if 0 <= sqr_dist <= max_sqr_dist:
+                    candidates.append((sqr_dist, fid))
+            if not candidates:
+                unmatched += 1
+                continue
+            best = min(candidates)[1]
+            if use_names:
+                point_name = self.NameClean(name)
+                if point_name != '':
+                    scored = [(QgsStringUtils.levenshteinDistance(point_name, line_names[fid]), sqr_dist, fid)
+                              for sqr_dist, fid in candidates if line_names.get(fid)]
+                    if scored:
+                        best = min(scored)[2]
+                    else:
+                        feedback.pushInfo('No matching line for {} (closest road id used: {})'.format(name, best))
+                else:
+                    feedback.pushInfo('Cleaned address is Empty for {} (closest road id used: {})'.format(name, best))
+            segList[best] = segList.get(best, 0) + count
+            point_line[key] = best
+            feedback.setProgress(int(current * total))
+        if unmatched:
+            feedback.pushInfo(self.tr('{} locations are farther than {} from every line').format(unmatched, distance))
+
+        # 4. Points, with the id of their line
+        for i, (key, (point, count, name)) in enumerate(points.items()):
+            if feedback.isCanceled():
+                break
+            output_feature = QgsFeature()
+            output_feature.setGeometry(QgsGeometry.fromPointXY(point))
+            attrs = [i, point_line.get(key), count]
+            if field_rn_point_index >= 0:
+                attrs.append(None if is_null(name) else str(name))
+                attrs.append(self.NameClean(name))
+            output_feature.setAttributes(attrs)
+            sink_point.addFeature(output_feature, QgsFeatureSink.Flag.FastInsert)
+
+        if len(segList) == 0:
+            feedback.pushWarning(self.tr('No match between points and lines layers'))
+
+        # 5. Lines with at least one event
         feedback.setProgressText(self.tr('Create the layer'))
-        total = 100.0 / len(segList)
-        current = 0
-        for fid, values in segList.items():
-            feat = QgsFeature()
-            line_source.getFeatures(QgsFeatureRequest(fid)).nextFeature(feat)
+        total = 100.0 / len(segList) if segList else 0
+        request = QgsFeatureRequest().setFilterFids(list(segList.keys()))
+        for current, feat in enumerate(line_source.getFeatures(request) if segList else []):
+            if feedback.isCanceled():
+                break
             attrs = feat.attributes()
-            attrs.append(values["TOT"]) #count
-            attrs.append(fid)
+            attrs += [None] * (fields.count() - len(attrs))
+            attrs[field_count_index] = segList[feat.id()]
+            if add_fid:
+                attrs[field_id_index] = feat.id()
             output_feature = QgsFeature()
             output_feature.setGeometry(feat.geometry())
             output_feature.setAttributes(attrs)
-            self.sink.addFeature(output_feature, QgsFeatureSink.FastInsert)
+            sink.addFeature(output_feature, QgsFeatureSink.Flag.FastInsert)
             feedback.setProgress(int(current * total))
-            current += 1
 
-        return {self.OUTPUT_LINE: self.dest_id}
+        return {self.OUTPUT_LINE: self.dest_id, self.OUTPUT_POINT: self.dest_id_point}

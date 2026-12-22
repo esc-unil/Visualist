@@ -32,19 +32,14 @@ __revision__ = '$Format:%H$'
 
 import os, math
 
-import plotly as plt
 import plotly.graph_objs as go
-from plotly import tools
 
 from qgis.PyQt.QtCore import QUrl
-from qgis.PyQt.QtWebKitWidgets import QWebView
-from qgis.PyQt.QtWidgets import (QDialog,
-                        QWidget,
-                        QVBoxLayout,
-                        QLabel)
+
 
 from qgis.utils import iface
-from qgis.core import (QgsApplication,
+from qgis.core import (Qgis,
+                       QgsApplication,
                        QgsFeatureRequest,
                        QgsFeature,
                        QgsDistanceArea,
@@ -60,23 +55,7 @@ from qgis.core import (QgsApplication,
                        QgsExpression)
 
 from .visualist_alg import VisualistAlgorithm
-
-class WebDialog(QDialog):
-
-    def __init__(self, parent=None, title='WebDialog'):
-        super().__init__(parent=parent)
-        self.setWindowTitle(title)
-        self.html_file = None
-        layout = QVBoxLayout()
-        layout.setMargin(0)
-        layout.setSpacing(6)
-        self.WebV = QWebView()
-        layout.addWidget(self.WebV)
-        self.setLayout(layout)
-
-    def setHTML(self, file_path):
-        self.html_file = file_path
-        self.WebV.load(QUrl.fromLocalFile(self.html_file))
+from .utils.webdialog import show_report
 
 
 class DistanceAnalysis(VisualistAlgorithm):
@@ -94,16 +73,16 @@ class DistanceAnalysis(VisualistAlgorithm):
 
     def initAlgorithm(self, config=None):
         self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT,
-                                                              self.tr('Points'), [QgsProcessing.TypeVectorPoint]))
+                                                              self.tr('Points'), [Qgis.ProcessingSourceType.VectorPoint]))
 
         self.addParameter(QgsProcessingParameterField(self.SPLIT,
                                             self.tr('Field to split layer'),
-                                            type=QgsProcessingParameterField.String,
+                                            type=Qgis.ProcessingFieldParameterDataType.String,
                                             parentLayerParameterName=self.INPUT,
                                             allowMultiple=False, defaultValue=None, optional=True))
         self.addParameter(QgsProcessingParameterField(self.EVENT_ID,
                                     self.tr('Field that contains event\'s ID'),
-                                    type=QgsProcessingParameterField.Any,
+                                    type=Qgis.ProcessingFieldParameterDataType.Any,
                                     parentLayerParameterName=self.INPUT,
                                     allowMultiple=False, defaultValue=None, optional=True))
 
@@ -113,9 +92,8 @@ class DistanceAnalysis(VisualistAlgorithm):
         """
         PostProcessing Tasks to load html
         """
-        dial = WebDialog(iface.mainWindow(), self.displayName())
-        dial.setHTML(self.path)
-        dial.show()
+        if iface is not None and self.path:
+            show_report(self.path, iface.mainWindow(), self.displayName())
 
         return self.output
 

@@ -521,7 +521,7 @@ def harcdist(p0, p1, lonx=True, radius=RADIUS_EARTH_KM):
 
 
 def geointerpolate(p0, p1, t, lonx=True):
-    """Finds a point on a sphere along the great circle distance between
+    r"""Finds a point on a sphere along the great circle distance between
     two points on a sphere also known as a way point in great circle navigation.
 
     Parameters

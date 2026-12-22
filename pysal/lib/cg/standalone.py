@@ -1267,10 +1267,10 @@ def distance_matrix(X, p=2.0, threshold=5e7):
         (2 for :math:`x,y`).
     p : float
         Minkowski `p`-norm distance metric parameter where
-        :math:`1<=\mathtt{p}<=\infty`. ``2`` is Euclidean distance and
+        :math:`1<=\\mathtt{p}<=\\infty`. ``2`` is Euclidean distance and
         ``1`` is Manhattan distance. Default is ``2.0``.
     threshold : int
-        If :math:`(\mathtt{n}**2)*32 > \mathtt{threshold}` use
+        If :math:`(\\mathtt{n}**2)*32 > \\mathtt{threshold}` use
         ``scipy.spatial.distance_matrix`` instead of working in RAM,
         this is roughly the amount of RAM (in bytes) that will be used.
         Must be positive. Default is ``5e7``.

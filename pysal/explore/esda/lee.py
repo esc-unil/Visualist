@@ -46,7 +46,7 @@ class Spatial_Pearson(BaseEstimator):
         self.permutations = permutations
 
     def fit(self, x, y):
-        """
+        r"""
         bivariate spatial pearson's R based on Eq. 18 of :cite:`Lee2001`.
 
         L = \dfrac{Z^T (V^TV) Z}{1^T (V^TV) 1}
@@ -150,7 +150,7 @@ class Spatial_Pearson_Local(BaseEstimator):
         self.permutations = permutations
 
     def fit(self, x, y):
-        """
+        r"""
         bivariate local pearson's R based on Eq. 22 in Lee (2001), using 
         site-wise conditional randomization from Moran_Local_BV.
         

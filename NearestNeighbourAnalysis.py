@@ -26,56 +26,26 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-15'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
+import math
 
-__revision__ = '$Format:%H$'
-
-import os, math
-
-import plotly as plt
 import plotly.graph_objs as go
-from plotly import tools
+from plotly.subplots import make_subplots
 
-from qgis.PyQt.QtCore import QUrl
-from qgis.PyQt.QtWebKitWidgets import QWebView
-from qgis.PyQt.QtWidgets import (QDialog,
-                        QWidget,
-                        QVBoxLayout,
-                        QLabel)
-
-from qgis.utils import iface
-from qgis.core import (QgsApplication,
-                       QgsFeatureRequest,
-                       QgsFeature,
+from qgis.core import (Qgis,
                        QgsDistanceArea,
-                       QgsProject,
-                       QgsProcessing,
+                       QgsFeatureRequest,
+                       QgsGeometry,
+                       QgsRectangle,
                        QgsProcessingException,
                        QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterFileDestination,
                        QgsProcessingParameterNumber,
-                       QgsProcessingOutputNumber,
                        QgsProcessingParameterExtent,
                        QgsSpatialIndex)
 
 from .visualist_alg import VisualistAlgorithm
-
-class WebDialog(QDialog):
-
-    def __init__(self, parent=None, title='WebDialog'):
-        super().__init__(parent=parent)
-        self.setWindowTitle(title)
-        self.html_file = None
-        layout = QVBoxLayout()
-        layout.setMargin(0)
-        layout.setSpacing(6)
-        self.WebV = QWebView()
-        layout.addWidget(self.WebV)
-        self.setLayout(layout)
-
-    def setHTML(self, file_path):
-        self.html_file = file_path
-        self.WebV.load(QUrl.fromLocalFile(self.html_file))
+from .utils.common import first_point
+from .utils.webdialog import show_report
 
 
 class NearestNeighbourAnalysis(VisualistAlgorithm):
@@ -92,27 +62,24 @@ class NearestNeighbourAnalysis(VisualistAlgorithm):
         return 'nearestneighbouranalysis'
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT,
-                                                              self.tr('Points'), [QgsProcessing.TypeVectorPoint]))
-
-        self.addParameter(QgsProcessingParameterNumber(self.K,
-                                            self.tr('Number of nearest neighbours (k)'),
-                                            defaultValue=10))
-
-        self.addParameter(QgsProcessingParameterExtent(self.EXTENT,
-                                               self.tr('Area of the analysis (A)'),
-                                               optional=True))
-
-        self.addParameter(QgsProcessingParameterFileDestination(self.OUTPUT_HTML_FILE, self.tr('Nearest Neighbour Analysis'), self.tr('HTML files (*.html)'), None, True))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT, self.tr('Points'),
+                                                              [Qgis.ProcessingSourceType.VectorPoint]))
+        self.addParameter(QgsProcessingParameterNumber(self.K, self.tr('Number of nearest neighbours (k)'),
+                                                       type=Qgis.ProcessingNumberParameterType.Integer,
+                                                       defaultValue=10, minValue=1))
+        self.addParameter(QgsProcessingParameterExtent(self.EXTENT, self.tr('Area of the analysis (A)'),
+                                                       optional=True))
+        self.addParameter(QgsProcessingParameterFileDestination(self.OUTPUT_HTML_FILE,
+                                                                self.tr('Nearest Neighbour Analysis'),
+                                                                self.tr('HTML files (*.html)'), None, True))
 
     def postProcessAlgorithm(self, context, feedback):
         """
         PostProcessing Tasks to load html
         """
-        dial = WebDialog(iface.mainWindow(), self.displayName())
-        dial.setHTML(self.path)
-        dial.show()
-
+        from qgis.utils import iface
+        if iface is not None and self.path:
+            show_report(self.path, iface.mainWindow(), self.displayName())
         return self.output
 
     def processAlgorithm(self, parameters, context, feedback):
@@ -120,158 +87,118 @@ class NearestNeighbourAnalysis(VisualistAlgorithm):
         if source is None:
             raise QgsProcessingException(self.invalidSourceError(parameters, self.INPUT))
 
-        A = source.sourceExtent()
-        A = float(A.width() * A.height())
-
-        extent = self.parameterAsExtent(parameters, self.EXTENT, context, source.sourceCrs())
-        # feedback.pushInfo('Extent: {}'.format(extent))
-        if extent.area() != 0:
-             A = float(extent.width() * extent.height())
-
         k = self.parameterAsInt(parameters, self.K, context)
-
         output_file = self.parameterAsFileOutput(parameters, self.OUTPUT_HTML_FILE, context)
         self.path = output_file
 
-        spatialIndex = QgsSpatialIndex(source, feedback)
-
-        count = source.featureCount()
-        features = source.getFeatures()
-        total = 100.0 / count if count else 1
-
-        #initialize nnDistances dict
-        nnDistances = {} #key = k , value = list of distances
-        x_values = []
-        for i in range(0, k):
-            nnDistances[i+1] = []
-            x_values.append(i+1)
-        #compute distances
+        # Distances and area are measured in meters and square meters, whatever the units of the layer
+        # (earlier versions mixed ellipsoidal meters with an area in the units of the layer).
         distance = QgsDistanceArea()
         distance.setSourceCrs(source.sourceCrs(), context.transformContext())
-        distance.setEllipsoid(context.project().ellipsoid())
-        for current, feat in enumerate(features):
+        project = context.project()
+        distance.setEllipsoid(project.ellipsoid() if project is not None else 'NONE')
+
+        # Area of the analysis: the given extent, otherwise the extent of the points.
+        # (An empty extent is a "null" rectangle since QGIS 3.36, whose area is not 0 but infinite.)
+        extent = self.parameterAsExtent(parameters, self.EXTENT, context, source.sourceCrs())
+        if extent.isNull() or extent.isEmpty() or extent.area() <= 0:
+            extent = source.sourceExtent()
+        A = distance.convertAreaMeasurement(distance.measureArea(QgsGeometry.fromRect(extent)),
+                                            Qgis.AreaUnit.SquareMeters)
+        if A <= 0:
+            raise QgsProcessingException(self.tr('The area of the analysis is null'))
+
+        # Points kept in memory, with a spatial index
+        points = {}
+        index = QgsSpatialIndex()
+        for feat in source.getFeatures(QgsFeatureRequest().setNoAttributes()):
+            if feedback.isCanceled():
+                return {}
+            point = first_point(feat.geometry())
+            if point is None:
+                continue
+            points[feat.id()] = point
+            index.addFeature(feat.id(), QgsRectangle(point.x(), point.y(), point.x(), point.y()))
+        count = len(points)
+        if count < 2:
+            raise QgsProcessingException(self.tr('At least two points are needed'))
+        if k >= count:
+            feedback.pushWarning(self.tr('Only {} neighbours can be computed with {} points').format(count - 1, count))
+            k = count - 1
+
+        # compute distances
+        nnDistances = {i + 1: [] for i in range(k)}  # key = k , value = list of distances
+        total = 100.0 / count
+        for current, (fid, point) in enumerate(points.items()):
             if feedback.isCanceled():
                 break
-
-            neighbours = spatialIndex.nearestNeighbor(feat.geometry().asPoint(), k+1)
-            for i in range(0, k):
-                # request = QgsFeatureRequest().setFilterFid(i).setSubsetOfAttributes([])
-                # neighbour = next(source.getFeatures(request))
-                neighbour = QgsFeature()
-
-                if i+1 < len(neighbours): # index 0 = point him self !
-                    source.getFeatures(QgsFeatureRequest(neighbours[i+1])).nextFeature(neighbour)
-                    dist = distance.measureLine(neighbour.geometry().asPoint(),
-                                                feat.geometry().asPoint())
-                    nnDistances[i+1].append(dist)
+            neighbours = [n for n in index.nearestNeighbor(point, k + 1) if n != fid][:k]
+            for i, n in enumerate(neighbours):
+                d = distance.measureLine(points[n], point)
+                nnDistances[i + 1].append(distance.convertLengthMeasurement(d, Qgis.DistanceUnit.Meters))
             feedback.setProgress(int(current * total))
 
         results = {}
+        x_values = []
         do_values = []
         de_values = []
         de_max_values = []
         de_min_values = []
         nni_values = []
-        #TODO : add edges correction
-        #From Crimestat Manual: If the observed nearest neighbor distance
-        #for point i is equal to or less than the distance
-        #to the nearest borderr, it is retanined. (retain or exclude?)
-        for k, distances in nnDistances.items():
+        # TODO : add edges correction
+        # From Crimestat Manual: If the observed nearest neighbor distance
+        # for point i is equal to or less than the distance
+        # to the nearest borderr, it is retanined. (retain or exclude?)
+        for order, distances in nnDistances.items():
             if len(distances) == 0:
-                x_values = x_values[:k-1]
                 break
-            do = float(sum(distances)) / count
-            if k == 0:
-                de = float(0.5 / math.sqrt(count / A))
-            else:
-                de = (k*math.factorial(2*k))/(math.pow((math.pow(2,k)*math.factorial(k)),2)*math.sqrt(count / A))
+            do = float(sum(distances)) / len(distances)
+            de = (order * math.factorial(2 * order)) / (math.pow((math.pow(2, order) * math.factorial(order)), 2)
+                                                        * math.sqrt(count / A))
             nni = float(do / de)
-            SE = float(0.26136 / math.sqrt(count ** 2 / A)) #TODO : correct for k > 1
+            SE = float(0.26136 / math.sqrt(count ** 2 / A))  # TODO : correct for k > 1
+            x_values.append(order)
             do_values.append(round(do))
             de_values.append(round(de))
-            de_max_values.append(round(de+SE))
-            de_min_values.append(round(de-SE))
-            nni_values.append(round(nni,3))
-            result = {}
-            result['K'] = k
-            result['OBSERVED_MD'] = do
-            result['EXPECTED_MD'] = de
-            result['NN_INDEX'] = nni
-            result['POINT_COUNT'] = count
-            if k == 0:
+            de_max_values.append(round(de + SE))
+            de_min_values.append(round(de - SE))
+            nni_values.append(round(nni, 3))
+            result = {'K': order, 'OBSERVED_MD': do, 'EXPECTED_MD': de, 'NN_INDEX': nni, 'POINT_COUNT': count}
+            if order == 1:
                 result['Z_SCORE'] = float((do - de) / SE)
-            results[k] = result
+            results[order] = result
 
         feedback.pushInfo('Results: {}'.format(results))
 
+        if not feedback.isCanceled() and output_file:
+            do_data = go.Scatter(x=x_values, y=do_values, mode='lines+markers',
+                                 name=self.tr('Observed mean distance'))
+            de_data = go.Scatter(x=x_values, y=de_values, mode='lines+markers',
+                                 marker=dict(size=5, color='rgba(120, 120, 120, .8)',
+                                             line=dict(width=0, color='rgb(0, 0, 0)')),
+                                 name=self.tr('Expected distance (if random)'))
+            se_data = go.Scatter(x=x_values + x_values[::-1], y=de_max_values + de_min_values[::-1],
+                                 fill='tozerox', fillcolor='rgba(120, 120, 120, .3)',
+                                 line=dict(color='rgba(255,255,255,0)'), showlegend=False,
+                                 name=self.tr('Expected distance (SE)'))
+            nni_data = go.Scatter(x=x_values, y=nni_values, mode='lines+markers',
+                                  name=self.tr('Nearest neighbour index'), showlegend=False)
 
-        if not feedback.isCanceled():
-            do_data = go.Scatter(x=x_values,
-                               y=do_values,
-                               mode='lines+markers',
-                               name = self.tr('Observed mean distance'))
-            de_data = go.Scatter(x=x_values,
-                                y=de_values,
-                                mode='lines+markers',
-                                marker = dict(
-                                    size = 5,
-                                    color = 'rgba(120, 120, 120, .8)',
-                                    line = dict(
-                                        width = 0,
-                                        color = 'rgb(0, 0, 0)'
-                                    )
-                                ),
-                                name = self.tr('Expected distance (if random)'))
-            x_rev = x_values[::-1]
-            de_min_values = de_min_values[::-1]
-            se_data = go.Scatter(
-                                x=x_values+x_rev,
-                                y=de_max_values+de_min_values,
-                                fill='tozerox',
-                                fillcolor='rgba(120, 120, 120, .3)',
-                                line=dict(color='rgba(255,255,255,0)'),
-                                showlegend=False,
-                                name=self.tr('Expected distance (SE)'),
-                            )
-            nni_data = go.Scatter(x=x_values,
-                               y=nni_values,
-                               mode='lines+markers',
-                               name = self.tr('Observed mean distance'),
-                               showlegend=False,)
-
-            fig = tools.make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.1)
-            fig.append_trace(do_data, 1, 1)
-            fig.append_trace(de_data, 1, 1)
-            fig.append_trace(se_data, 1, 1)
-            fig.append_trace(nni_data, 2, 1)
-
-            fig['layout'].update(
-                                title= self.tr('K-Nearest neighbours'),
-                                hovermode= 'x',
-
-                                xaxis= dict(
-                                    title= self.tr('K-Order'),
-                                    ticklen= 5,
-                                    zeroline= False,
-                                    range=[0.9, len(x_values)+0.1]
-                                ),
-                                yaxis=dict(
-                                    title= self.tr('Distance [m]'),
-                                    ticklen= 5,
-                                    gridwidth= 1,
-                                ),
-                                yaxis2=dict(
-                                    title= self.tr('NN Index'),
-                                    ticklen= 5,
-                                    gridwidth= 1,
-                                    range=[0, 1 if max(nni_values) < 1 else max(nni_values)+0.1]
-                                ),
-                                showlegend= True,
-                                legend=dict(orientation="h", y=1)
-                            )
-            # fig = go.Figure(data=[do_data, de_data, se_data], layout=layout)
-            plt.offline.plot(fig, filename=output_file, auto_open=False)
+            fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.1)
+            fig.add_trace(do_data, row=1, col=1)
+            fig.add_trace(de_data, row=1, col=1)
+            fig.add_trace(se_data, row=1, col=1)
+            fig.add_trace(nni_data, row=2, col=1)
+            fig.update_layout(title=self.tr('K-Nearest neighbours'),
+                              hovermode='x',
+                              showlegend=True,
+                              legend=dict(orientation="h", y=1))
+            fig.update_xaxes(ticklen=5, zeroline=False, range=[0.9, len(x_values) + 0.1])
+            fig.update_xaxes(title_text=self.tr('K-Order'), row=2, col=1)
+            fig.update_yaxes(title_text=self.tr('Distance [m]'), ticklen=5, gridwidth=1, row=1, col=1)
+            fig.update_yaxes(title_text=self.tr('NN Index'), ticklen=5, gridwidth=1,
+                             range=[0, 1 if max(nni_values) < 1 else max(nni_values) + 0.1], row=2, col=1)
+            fig.write_html(output_file, include_plotlyjs=True, auto_open=False)
 
         self.output = {self.OUTPUT_HTML_FILE: output_file}
-
         return self.output

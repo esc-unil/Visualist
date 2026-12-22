@@ -26,24 +26,17 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-15'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
+import math
 
-__revision__ = '$Format:%H$'
+from qgis.PyQt.QtCore import QMetaType
 
-import os, math
-
-from qgis.PyQt.QtGui import QIcon
-from qgis.PyQt.QtCore import QVariant
-
-from qgis.core import (QgsField,
+from qgis.core import (Qgis,
+                       QgsField,
+                       QgsFeatureRequest,
                        QgsFeatureSink,
                        QgsFeature,
                        QgsGeometry,
-                       QgsPoint,
-                       QgsPointXY,
                        QgsRectangle,
-                       QgsWkbTypes,
-                       QgsProcessing,
                        QgsProcessingException,
                        QgsProcessingParameterExtent,
                        QgsProcessingParameterDistance,
@@ -51,12 +44,12 @@ from qgis.core import (QgsField,
                        QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterString,
                        QgsFields,
-                       QgsProcessingUtils,
-                       QgsSpatialIndex,
-                       QgsSettings)
+                       QgsProcessingUtils)
 
 from .visualist_alg import VisualistAlgorithm
 from .utils import renderers
+from .utils.common import first_point, random_mean_distance
+
 
 class PointsInGrid(VisualistAlgorithm):
     dest_id = None  # Save a reference to the output layer id
@@ -70,36 +63,32 @@ class PointsInGrid(VisualistAlgorithm):
     def __init__(self):
         super().__init__()
 
-
     def name(self):
         return 'gridmap'
 
     def randDist(self, source):
-        ext = source.sourceExtent()
-        A = ext.height()*ext.width()
-        n = source.featureCount()
-        return int(round(0.5*math.sqrt(A/n)))
+        return random_mean_distance(source)
 
     def initAlgorithm(self, config=None):
-        point_source = QgsProcessingParameterFeatureSource(self.POINTS,self.tr('Points'), [QgsProcessing.TypeVectorPoint])
-        self.addParameter(point_source)
-
+        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS, self.tr('Points'),
+                                                              [Qgis.ProcessingSourceType.VectorPoint]))
         self.addParameter(QgsProcessingParameterExtent(self.EXTENT, self.tr('Grid extent')))
-
-        grid_size = QgsProcessingParameterDistance(self.GRID,self.tr('Size of the grid'),parentParameterName=self.POINTS,defaultValue=100)
-        self.addParameter(grid_size)
-        # grid_size.setText(randDist(point_source))
-
-        self.addParameter(QgsProcessingParameterString(self.FIELD,self.tr('Count field name'), defaultValue='NUMPOINTS'))
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT,self.tr('Grid Map'), QgsProcessing.TypeVectorPolygon))
+        self.addParameter(QgsProcessingParameterDistance(self.GRID, self.tr('Size of the grid'),
+                                                         parentParameterName=self.POINTS, defaultValue=100,
+                                                         minValue=0))
+        self.addParameter(QgsProcessingParameterString(self.FIELD, self.tr('Count field name'),
+                                                       defaultValue='NUMPOINTS'))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, self.tr('Grid Map'),
+                                                            Qgis.ProcessingSourceType.VectorPolygon))
 
     def postProcessAlgorithm(self, context, feedback):
         """
         PostProcessing Tasks to define the Symbology
         """
         output = QgsProcessingUtils.mapLayerFromString(self.dest_id, context)
-        r = renderers.MapRender(output)
-        r.choropleth(self.field_name)
+        if output is not None:
+            r = renderers.MapRender(output)
+            r.choropleth(self.field_name)
 
         return {self.OUTPUT: self.dest_id}
 
@@ -110,12 +99,14 @@ class PointsInGrid(VisualistAlgorithm):
 
         bbox = self.parameterAsExtent(parameters, self.EXTENT, context, point_source.sourceCrs())
         grid_size = self.parameterAsDouble(parameters, self.GRID, context)
-        if bbox.width() < grid_size or bbox.height() < grid_size:
-            raise QgsProcessingException(
-                self.tr('Grid size is too large for the covered area'))
+        if grid_size <= 0:
+            raise QgsProcessingException(self.tr('The size of the grid must be greater than 0'))
+        if bbox.isNull() or bbox.width() < grid_size or bbox.height() < grid_size:
+            raise QgsProcessingException(self.tr('Grid size is too large for the covered area'))
 
         rand_dist = self.randDist(point_source)
-        feedback.pushWarning(self.tr('Expected mean distance between points if the distribution was random: {}'.format(rand_dist)))
+        feedback.pushWarning(self.tr('Expected mean distance between points if the distribution was random: {}')
+                             .format(rand_dist))
         if grid_size < rand_dist:
             feedback.pushWarning(self.tr('You should consider to increase the size of the cell'))
 
@@ -123,54 +114,52 @@ class PointsInGrid(VisualistAlgorithm):
         self.field_name = field_name
 
         fields = QgsFields()
-        fields.append(QgsField("fid", QVariant.Int, "int", 9, 0))
-        fields.append(QgsField(field_name, QVariant.LongLong))
-        field_index = fields.lookupField(field_name)
+        fields.append(QgsField("fid", QMetaType.Type.Int, "int", 9, 0))
+        fields.append(QgsField(field_name, QMetaType.Type.LongLong))
 
         (sink, self.dest_id) = self.parameterAsSink(parameters, self.OUTPUT, context,
-                                               fields, QgsWkbTypes.Polygon, point_source.sourceCrs(), QgsFeatureSink.RegeneratePrimaryKey)
+                                                    fields, Qgis.WkbType.Polygon, point_source.sourceCrs(),
+                                                    QgsFeatureSink.SinkFlag.RegeneratePrimaryKey)
         if sink is None:
             raise QgsProcessingException(self.invalidSinkError(parameters, self.OUTPUT))
 
-        index = QgsSpatialIndex()
-        for feat in point_source.getFeatures():
-            index.addFeature(feat)
-
-        current = 0
-        total = 100.0/((bbox.width()/grid_size)*(bbox.height()/grid_size))
-        y = bbox.yMinimum()
-        while y < bbox.yMaximum():
+        # Cells start at the lower left corner of the extent and go up and right. Each point is put in
+        # exactly one cell by computing its column and row: a point on the border of two cells is counted
+        # once, and the top row of the extent is covered (earlier versions drew the cells one row too low).
+        x0, y0 = bbox.xMinimum(), bbox.yMinimum()
+        n_cols = max(1, int(math.ceil(bbox.width() / grid_size - 1e-9)))
+        n_rows = max(1, int(math.ceil(bbox.height() / grid_size - 1e-9)))
+        counts = {}
+        outside = 0
+        request = QgsFeatureRequest().setNoAttributes()
+        for feat in point_source.getFeatures(request):
             if feedback.isCanceled():
                 break
-            x = bbox.xMinimum()
-            while x < bbox.xMaximum():
-                if feedback.isCanceled():
-                    break
+            point = first_point(feat.geometry())
+            if point is None:
+                continue
+            if not bbox.contains(point):
+                outside += 1
+                continue
+            col = min(int((point.x() - x0) // grid_size), n_cols - 1)
+            row = min(int((point.y() - y0) // grid_size), n_rows - 1)
+            counts[(col, row)] = counts.get((col, row), 0) + 1
+        if outside:
+            feedback.pushInfo(self.tr('{} points are outside the grid extent').format(outside))
+
+        total = 100.0 / (n_cols * n_rows)
+        current = 0
+        for row in range(n_rows):
+            if feedback.isCanceled():
+                break
+            y = y0 + row * grid_size
+            for col in range(n_cols):
+                x = x0 + col * grid_size
                 output_feature = QgsFeature()
-
-                #Create Grid Symbol
-                pt1 = QgsPointXY(x, y)
-                pt2 = QgsPointXY(x + grid_size, y)
-                pt3 = QgsPointXY(x + grid_size, y - grid_size)
-                pt4 = QgsPointXY(x, y - grid_size)
-                pt5 = QgsPointXY(x, y)
-                polygon = ([[pt1, pt2, pt3, pt4, pt5]])
-                output_feature.setGeometry(QgsGeometry.fromPolygonXY(polygon))
-
-                #Count Point in Grid
-                count = 0
-                rect = QgsRectangle(x,y-grid_size,x+grid_size,y)
-                idList = index.intersects(rect)
-                count = len(idList)
-
-                #Set attributes and add feature to sink
-                attrs = [current,count]
-                output_feature.setAttributes(attrs)
-                sink.addFeature(output_feature, QgsFeatureSink.FastInsert)
-                # Update progressbar
-                feedback.setProgress(int(current * total))
-                x += grid_size
+                output_feature.setGeometry(QgsGeometry.fromRect(QgsRectangle(x, y, x + grid_size, y + grid_size)))
+                output_feature.setAttributes([current, counts.get((col, row), 0)])
+                sink.addFeature(output_feature, QgsFeatureSink.Flag.FastInsert)
                 current += 1
-            y += grid_size
+                feedback.setProgress(int(current * total))
 
         return {self.OUTPUT: self.dest_id}

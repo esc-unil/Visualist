@@ -26,22 +26,21 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-15'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
+import processing
 
-__revision__ = '$Format:%H$'
-
-from qgis.core import (QgsProcessing,
-                        QgsProcessingMultiStepFeedback,
-                        QgsProcessingParameterFeatureSource,
-                        QgsProcessingParameterFeatureSink,
-                        QgsProcessingParameterDistance,
-                        QgsProcessingParameterField,
-                        QgsProcessingParameterString,
-                        QgsProcessingParameterDefinition)
+from qgis.core import (Qgis,
+                       QgsProcessing,
+                       QgsProcessingMultiStepFeedback,
+                       QgsProcessingParameterFeatureSource,
+                       QgsProcessingParameterFeatureSink,
+                       QgsProcessingParameterDistance,
+                       QgsProcessingParameterField,
+                       QgsProcessingParameterString,
+                       QgsProcessingUtils)
 
 from .visualist_alg import VisualistAlgorithm
-from tempfile import gettempdir
-import processing, os
+from .PointsToLine import apply_style
+
 
 class PointsToSplitLine(VisualistAlgorithm):
 
@@ -62,76 +61,72 @@ class PointsToSplitLine(VisualistAlgorithm):
         return 'graduatedsegmentedlinemap'
 
     def initAlgorithm(self, config=None):
+        self.addParameter(QgsProcessingParameterFeatureSource(self.LINES, self.tr('Lines'),
+                                                              types=[Qgis.ProcessingSourceType.VectorLine]))
+        self.addParameter(QgsProcessingParameterDistance(self.SEGMENT_SIZE, self.tr('Size of the segments'),
+                                                         parentParameterName=self.LINES, defaultValue=200,
+                                                         minValue=0))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS, self.tr('Point Layer'),
+                                                              types=[Qgis.ProcessingSourceType.VectorPoint]))
+        self.addParameter(QgsProcessingParameterDistance(self.DIST, self.tr('Maximum distance to the line'),
+                                                         parentParameterName=self.LINES, defaultValue=100,
+                                                         minValue=0))
 
-        self.addParameter(QgsProcessingParameterFeatureSource(self.LINES,
-                                            self.tr('Lines'),
-                                            types=[QgsProcessing.TypeVectorLine],
-                                            defaultValue=None))
-        self.addParameter(QgsProcessingParameterDistance(self.SEGMENT_SIZE,
-                                            self.tr('Size of the segments'),
-                                            parentParameterName=self.LINES,
-                                            defaultValue=200))
+        lroad_field = QgsProcessingParameterField(self.LINES_ROAD_NAMES, self.tr('Names of roads in line layer'),
+                                                  type=Qgis.ProcessingFieldParameterDataType.String,
+                                                  parentLayerParameterName=self.LINES,
+                                                  allowMultiple=False, defaultValue=None, optional=True)
+        lroad_field.setFlags(lroad_field.flags() | Qgis.ProcessingParameterFlag.Advanced)
+        self.addParameter(lroad_field)
 
-        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS,
-                                            self.tr('Point Layer'),
-                                            types=[QgsProcessing.TypeVectorPoint],
-                                            defaultValue=None))
-
-        self.addParameter(QgsProcessingParameterDistance(self.DIST,
-                                            self.tr('Maximum distance to the line'),
-                                            parentParameterName=self.POINTS,
-                                            defaultValue=100))
-
-        lroad_fied = QgsProcessingParameterField(self.LINES_ROAD_NAMES,
-                                            self.tr('Names of roads in line layer'),
-                                            type=QgsProcessingParameterField.String,
-                                            parentLayerParameterName=self.LINES,
-                                            allowMultiple=False, defaultValue=None, optional=True)
-        lroad_fied.setFlags(lroad_fied.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
-        self.addParameter(lroad_fied)
-
-        proad_field = QgsProcessingParameterField(self.POINTS_ROAD_NAMES,
-                                    self.tr('Names of roads in point layer'),
-                                    type=QgsProcessingParameterField.String,
-                                    parentLayerParameterName=self.POINTS,
-                                    allowMultiple=False, defaultValue=None, optional=True)
-        proad_field.setFlags(proad_field.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        proad_field = QgsProcessingParameterField(self.POINTS_ROAD_NAMES, self.tr('Names of roads in point layer'),
+                                                  type=Qgis.ProcessingFieldParameterDataType.String,
+                                                  parentLayerParameterName=self.POINTS,
+                                                  allowMultiple=False, defaultValue=None, optional=True)
+        proad_field.setFlags(proad_field.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(proad_field)
 
         count_field = QgsProcessingParameterString(self.FIELD, self.tr('Count field name'), defaultValue='NUMPOINTS')
-        count_field.setFlags(count_field.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        count_field.setFlags(count_field.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(count_field)
 
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_LINE,
-                                                    self.tr('Graduated Segmented Lines Map'),
-                                                    QgsProcessing.TypeVectorLine))
-        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_POINT,
-                                                    self.tr('Points linked to Line Map'),
-                                                    QgsProcessing.TypeVectorPoint))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_LINE, self.tr('Graduated Segmented Lines Map'),
+                                                            Qgis.ProcessingSourceType.VectorLine))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_POINT, self.tr('Points linked to Line Map'),
+                                                            Qgis.ProcessingSourceType.VectorPoint))
 
     def processAlgorithm(self, parameters, context, model_feedback):
         # Use a multi-step feedback, so that individual child algorithm progress reports are adjusted for the
         # overall progress through the model
         feedback = QgsProcessingMultiStepFeedback(2, model_feedback)
-        results = {}
-        outputs = {}
 
-        # v.split
-        # temporary_path = os.path.join(gettempdir(), 'segmented_layer2.gpkg')
-        # Division des lignes par longueur maximale
+        # Division of the lines by maximum length
         alg_params = {
             'INPUT': parameters[self.LINES],
             'LENGTH': parameters[self.SEGMENT_SIZE],
-            'OUTPUT': 'TEMPORARY_OUTPUT'
+            'OUTPUT': QgsProcessing.TEMPORARY_OUTPUT
         }
-        output = processing.run('native:splitlinesbylength', alg_params, context=context, feedback=feedback, is_child_algorithm=True)
-        outputs['segmentedLayer'] = output['OUTPUT']
+        segmented = processing.run('native:splitlinesbylength', alg_params, context=context, feedback=feedback,
+                                   is_child_algorithm=True)
 
         feedback.setCurrentStep(1)
         if feedback.isCanceled():
             return {}
-        parameters['LINES'] = outputs['segmentedLayer']
-        # Graduated Lines Map
-        outputs['GraduatedLinesMap'] = processing.run('visualist:graduatedlinemap', parameters, context=context, feedback=feedback, is_child_algorithm=True)
-        results['LineMap'] = outputs['GraduatedLinesMap']['OUTPUT_LINE']
-        return results
+
+        # Graduated Lines Map on the segments (the parameters given by the user are not modified)
+        child_params = {key: parameters[key] for key in (self.POINTS, self.DIST, self.FIELD,
+                                                         self.POINTS_ROAD_NAMES, self.LINES_ROAD_NAMES,
+                                                         self.OUTPUT_LINE, self.OUTPUT_POINT)
+                        if key in parameters}
+        child_params[self.LINES] = segmented['OUTPUT']
+        result = processing.run('visualist:graduatedlinemap', child_params, context=context, feedback=feedback,
+                                is_child_algorithm=True)
+        self.field_name = self.parameterAsString(parameters, self.FIELD, context)
+        self.output = {self.OUTPUT_LINE: result[self.OUTPUT_LINE], self.OUTPUT_POINT: result[self.OUTPUT_POINT]}
+        return self.output
+
+    def postProcessAlgorithm(self, context, feedback):
+        apply_style(QgsProcessingUtils.mapLayerFromString(self.output[self.OUTPUT_LINE], context),
+                    QgsProcessingUtils.mapLayerFromString(self.output[self.OUTPUT_POINT], context),
+                    self.field_name)
+        return self.output

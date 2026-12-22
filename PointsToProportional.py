@@ -26,19 +26,15 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-15'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
-
-__revision__ = '$Format:%H$'
-
+from qgis.PyQt.QtCore import QMetaType
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtCore import QVariant
 
-from qgis.core import (QgsGeometry,
+from qgis.core import (Qgis,
+                       QgsGeometry,
                        QgsFeatureSink,
                        QgsFeatureRequest,
                        QgsFeature,
                        QgsField,
-                       QgsProcessing,
                        QgsProcessingException,
                        QgsProcessingParameterFeatureSink,
                        QgsProcessingParameterFeatureSource,
@@ -48,6 +44,8 @@ from qgis.core import (QgsGeometry,
 
 from .visualist_alg import VisualistAlgorithm
 from .utils import renderers
+from .utils.common import first_point, part_count
+
 
 class PointsToProportional(VisualistAlgorithm):
     dest_id = None  # Save a reference to the output layer id
@@ -64,22 +62,24 @@ class PointsToProportional(VisualistAlgorithm):
         return 'proportionalsymbolsmap'
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS,
-                                                              self.tr('Points'), [QgsProcessing.TypeVectorPoint]))
-        self.addParameter(QgsProcessingParameterFeatureSource(self.POLYGONS,
-                                                              self.tr('Polygons'), [QgsProcessing.TypeVectorPolygon],optional=True))
-        self.addParameter(QgsProcessingParameterString(self.FIELD,
-                                                       self.tr('Count field name'), defaultValue='NUMPOINTS'))
-        self.addParameter(
-            QgsProcessingParameterFeatureSink(self.OUTPUT, self.tr('Proportional Symbols Map'), QgsProcessing.TypeVectorPoint))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.POINTS, self.tr('Points'),
+                                                              [Qgis.ProcessingSourceType.VectorPoint]))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.POLYGONS, self.tr('Polygons'),
+                                                              [Qgis.ProcessingSourceType.VectorPolygon],
+                                                              optional=True))
+        self.addParameter(QgsProcessingParameterString(self.FIELD, self.tr('Count field name'),
+                                                       defaultValue='NUMPOINTS'))
+        self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, self.tr('Proportional Symbols Map'),
+                                                            Qgis.ProcessingSourceType.VectorPoint))
 
     def postProcessAlgorithm(self, context, feedback):
         """
         PostProcessing Tasks to define the Symbology
         """
         output = QgsProcessingUtils.mapLayerFromString(self.dest_id, context)
-        r = renderers.MapRender(output)
-        r.prop(self.field_name, color = QColor(255,85,0))
+        if output is not None:
+            r = renderers.MapRender(output)
+            r.prop(self.field_name, color=QColor(255, 85, 0))
 
         return {self.OUTPUT: self.dest_id}
 
@@ -95,51 +95,60 @@ class PointsToProportional(VisualistAlgorithm):
 
         if poly_source is None:
             fields = QgsFields()
-            fields.append(QgsField("fid", QVariant.Int, "int", 9, 0))
+            fields.append(QgsField("fid", QMetaType.Type.Int, "int", 9, 0))
         else:
             fields = poly_source.fields()
 
         if fields.lookupField(field_name) < 0:
-            fields.append(QgsField(field_name, QVariant.LongLong))
+            fields.append(QgsField(field_name, QMetaType.Type.LongLong))
         field_index = fields.lookupField(field_name)
 
         (sink, self.dest_id) = self.parameterAsSink(parameters, self.OUTPUT, context,
-                                               fields, point_source.wkbType(),
-                                               point_source.sourceCrs() if poly_source is None else poly_source.sourceCrs(),
-                                               QgsFeatureSink.RegeneratePrimaryKey)
+                                                    fields, Qgis.WkbType.Point,
+                                                    point_source.sourceCrs() if poly_source is None
+                                                    else poly_source.sourceCrs(),
+                                                    QgsFeatureSink.SinkFlag.RegeneratePrimaryKey)
         if sink is None:
             raise QgsProcessingException(self.invalidSinkError(parameters, self.OUTPUT))
 
-        maximumValue = 0
         if poly_source is None:
-            features = point_source.getFeatures()
-            total = 100.0 / point_source.featureCount() if point_source.featureCount() else 0
-            feedback.pushInfo('Number of points {}'.format(point_source.featureCount()))
-            points = {}
-            for current, point_feature in enumerate(features):
+            n = point_source.featureCount()
+            total = 100.0 / n if n else 0
+            feedback.pushInfo(self.tr('Number of points {}').format(n))
+            points = {}  # key: (x, y) ; value: [QgsPointXY, number of events]
+            skipped = multi = 0
+            request = QgsFeatureRequest().setNoAttributes()
+            for current, point_feature in enumerate(point_source.getFeatures(request)):
                 if feedback.isCanceled():
                     break
-                point = point_feature.geometry().asPoint()
-                idList = []
-                key = str(point.x()) + "_" + str(point.y())
+                geom = point_feature.geometry()
+                point = first_point(geom)
+                if point is None:
+                    skipped += 1
+                    continue
+                if part_count(geom) > 1:
+                    multi += 1
+                key = (point.x(), point.y())
                 if key in points:
-                    idList = points[key][1]
-                idList.append(point_feature.id())
-                points[key] = [point, idList]
-            for i, key in enumerate(points):
+                    points[key][1] += 1
+                else:
+                    points[key] = [point, 1]
+                feedback.setProgress(int(current * total))
+            if skipped:
+                feedback.pushWarning(self.tr('{} points without geometry were ignored').format(skipped))
+            if multi:
+                feedback.pushWarning(self.tr('{} multipoints: only their first point was used').format(multi))
+            for i, (point, count) in enumerate(points.values()):
                 if feedback.isCanceled():
                     break
-                point = points[key][0]
                 output_feature = QgsFeature()
-                inGeom = QgsGeometry()
-                output_feature.setGeometry(inGeom.fromPointXY(point))
-                output_feature.setAttributes([i, len(points[key][1])])
-                sink.addFeature(output_feature, QgsFeatureSink.FastInsert)
-                feedback.setProgress(int(current * total))
+                output_feature.setGeometry(QgsGeometry.fromPointXY(point))
+                output_feature.setAttributes([i, count])
+                sink.addFeature(output_feature, QgsFeatureSink.Flag.FastInsert)
         else:
-            features = poly_source.getFeatures()
-            total = 100.0 / poly_source.featureCount() if poly_source.featureCount() else 0
-            for current, polygon_feature in enumerate(features):
+            n = poly_source.featureCount()
+            total = 100.0 / n if n else 0
+            for current, polygon_feature in enumerate(poly_source.getFeatures()):
                 if feedback.isCanceled():
                     break
                 count = 0
@@ -148,22 +157,21 @@ class PointsToProportional(VisualistAlgorithm):
                     geom = polygon_feature.geometry()
                     engine = QgsGeometry.createGeometryEngine(geom.constGet())
                     engine.prepareGeometry()
-                    count = 0
-                    request = QgsFeatureRequest().setFilterRect(geom.boundingBox()).setDestinationCrs(poly_source.sourceCrs(), context.transformContext())
+                    request = QgsFeatureRequest().setFilterRect(geom.boundingBox()).setNoAttributes() \
+                        .setDestinationCrs(poly_source.sourceCrs(), context.transformContext())
                     for point_feature in point_source.getFeatures(request):
                         if feedback.isCanceled():
                             break
-                        if engine.contains(point_feature.geometry().constGet()):
+                        if point_feature.hasGeometry() and engine.contains(point_feature.geometry().constGet()):
                             count += 1
                     output_feature.setGeometry(geom.centroid())
                 attrs = polygon_feature.attributes()
-                score = count
-                if field_index == len(attrs):
-                    attrs.append(score)
+                if field_index >= len(attrs):
+                    attrs.append(count)
                 else:
-                    attrs[field_index] = score
+                    attrs[field_index] = count
                 output_feature.setAttributes(attrs)
-                sink.addFeature(output_feature, QgsFeatureSink.FastInsert)
+                sink.addFeature(output_feature, QgsFeatureSink.Flag.FastInsert)
                 feedback.setProgress(int(current * total))
 
         return {self.OUTPUT: self.dest_id}

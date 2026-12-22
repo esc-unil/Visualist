@@ -8,9 +8,10 @@
 
 [general]
 name=Visualist
-qgisMinimumVersion=3.34
+qgisMinimumVersion=3.44
+qgisMaximumVersion=4.99
 description=Plugin for Crime Analysts
-version=0.8.1
+version=1.1.0
 author=Quentin Rossy
 email=quentin.rossy@unil.ch
 
@@ -22,8 +23,19 @@ repository=https://github.com/esc-unil/Visualist/
 
 # Recommended items:
 
-# Uncomment the following line and add your changelog:
-# changelog=
+changelog=1.1.0
+    - One version for QGIS 3.44 LTR and QGIS 4 (issue #20, thanks to smblnts21 for the first patch)
+    - QGIS 4.4: the plugin loads again (processing.algs no longer exists)
+    - The plugin loads again (module name case)
+    - Grid Map: the top row of the extent is covered, and each point is counted once
+    - Choropleth Map: the weighted value is a decimal number (it was truncated to an integer)
+    - Graduated Lines Maps: the maximum distance to the line is enforced, file outputs work
+    - Edge Map: points without group are no longer linked together
+    - Flow Map: the attributes of the edges are kept
+    - Nearest Neighbour Analysis: works without extent, distances and area in meters
+    - HTML reports open in the web browser when QGIS cannot display them
+    - Help buttons point to https://analysecriminelle.org/visualist/
+    - Faster Flow Map and Nearest Neighbours Clusters (same results)
 
 # Tags are comma separated with spaces allowed
 tags=Proportional Symbols Map,Grid Map,Edge Map,Flow Map,Choropleth Map,Graduated Lines Map,Graduated Segmented Lines Map,Nearest Neighbours Clusters Map,Spatial Autocorrelation Map,LISA analysis,K-Nearest Neighours analysis

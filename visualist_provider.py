@@ -26,12 +26,10 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-15'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
-
-__revision__ = '$Format:%H$'
-
+from qgis.PyQt.QtCore import QCoreApplication
 from qgis.core import QgsProcessingProvider
-from qgis.PyQt.QtGui import QIcon
+
+from .visualist_alg import plugin_icon
 from .PointsToProportional import PointsToProportional
 from .PointsInPolygon import PointsInPolygon
 from .PointsInGrid import PointsInGrid
@@ -40,76 +38,50 @@ from .PointsToSplitLine import PointsToSplitLine
 from .PointsToNNCluster import PointsToNNCluster
 from .PointsToEdge import PointsToEdge
 from .EdgesToFlow import EdgesToFlow
-from .Lisa import LocalIndicatorSpatialA
+from .lisa import LocalIndicatorSpatialA
 from .NearestNeighbourAnalysis import NearestNeighbourAnalysis
-from .MeetingPoints import MeetingPointsAnalysis
-from .DistanceAnalysis import DistanceAnalysis
+
+# DistanceAnalysis and MeetingPoints are unfinished and not registered: they are not imported here,
+# so that an error in them can never prevent the plugin from loading.
+
 
 class VisualistProvider(QgsProcessingProvider):
 
     def __init__(self):
-        QgsProcessingProvider.__init__(self)
+        super().__init__()
         self.algs = []
 
     def load(self):
-        """In this method we add settings needed to configure our
-        provider.
-        """
         self.refreshAlgorithms()
         return True
 
     def icon(self):
-        iconName = 'visualist.png'
-        return QIcon(":/plugins/visualist/icons/" + iconName)
+        return plugin_icon('visualist.png')
 
     def getAlgs(self):
-        algs = [
-                    PointsInPolygon(),
-                    PointsToProportional(),
-                    PointsInGrid(),
-                    PointsToLine(),
-                    PointsToEdge(),
-                    EdgesToFlow(),
-                    PointsToSplitLine(),
-                    PointsToNNCluster(),
-                    LocalIndicatorSpatialA(),
-                    NearestNeighbourAnalysis(),
-                    #DistanceAnalysis(), # TODO
-                    #MeetingPointsAnalysis(), #Will be added in next version
-                    ]
-
-        return algs
+        return [
+            PointsInPolygon(),
+            PointsToProportional(),
+            PointsInGrid(),
+            PointsToLine(),
+            PointsToEdge(),
+            EdgesToFlow(),
+            PointsToSplitLine(),
+            PointsToNNCluster(),
+            LocalIndicatorSpatialA(),
+            NearestNeighbourAnalysis(),
+        ]
 
     def loadAlgorithms(self):
-        """
-        Loads all algorithms belonging to this provider.
-        """
         self.algs = self.getAlgs()
         for alg in self.algs:
-            self.addAlgorithm( alg )
+            self.addAlgorithm(alg)
 
     def id(self):
-        """
-        Returns the unique provider id, used for identifying the provider. This
-        string should be a unique, short, character only string, eg "qgis" or
-        "gdal". This string should not be localised.
-        """
         return 'visualist'
 
     def name(self):
-        """
-        Returns the provider name, which is used to describe the provider
-        within the GUI.
-
-        This string should be short (e.g. "Lastools") and localised.
-        """
-        return self.tr('Visualist')
+        return QCoreApplication.translate('VisualistProvider', 'Visualist')
 
     def longName(self):
-        """
-        Returns the a longer version of the provider name, which can include
-        extra details such as version numbers. E.g. "Lastools LIDAR tools
-        (version 2.2.1)". This string should be localised. The default
-        implementation returns the same string as name().
-        """
         return self.name()

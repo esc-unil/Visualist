@@ -1689,7 +1689,7 @@ class Moran_Local_Rate(Moran_Local):
 # --------------------------------------------------------------
 
 def _wikh_fast(W, sokal_correction=False):
-    """
+    r"""
     This computes the outer product of weights for each observation.
 
     w_{i(kh)} = \sum_{k \neq i}^n \sum_{h \neq i}^n w_ik * w_hk

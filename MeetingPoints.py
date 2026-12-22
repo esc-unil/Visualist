@@ -32,19 +32,14 @@ __revision__ = '$Format:%H$'
 
 import os, math
 
-import plotly as plt
 import plotly.graph_objs as go
-from plotly import tools
 
-from qgis.PyQt.QtCore import QUrl, QVariant, QDateTime
-from qgis.PyQt.QtWebKitWidgets import QWebView
-from qgis.PyQt.QtWidgets import (QDialog,
-                        QWidget,
-                        QVBoxLayout,
-                        QLabel)
+from qgis.PyQt.QtCore import QUrl, QMetaType, QDateTime
+
 
 from qgis.utils import iface
-from qgis.core import (QgsApplication,
+from qgis.core import (Qgis,
+                       QgsApplication,
                        QgsFeatureRequest,
                        QgsFeatureSink,
                        QgsFeature,
@@ -74,29 +69,11 @@ from qgis.core import (QgsApplication,
                        QgsExpression,
                        QgsProcessingUtils)
 
-from processing.gui.BatchPanel import BatchPanel
-
 from .visualist_alg import VisualistAlgorithm
+from .utils.webdialog import show_report
 from .TimeFormater import temporalAnalyser as TA
 from datetime import datetime
 from datetime import timedelta
-
-class WebDialog(QDialog):
-
-    def __init__(self, parent=None, title='WebDialog'):
-        super().__init__(parent=parent)
-        self.setWindowTitle(title)
-        self.html_file = None
-        layout = QVBoxLayout()
-        layout.setMargin(0)
-        layout.setSpacing(6)
-        self.WebV = QWebView()
-        layout.addWidget(self.WebV)
-        self.setLayout(layout)
-
-    def setHTML(self, file_path):
-        self.html_file = file_path
-        self.WebV.load(QUrl.fromLocalFile(self.html_file))
 
 
 class MeetingPointsAnalysis(VisualistAlgorithm):
@@ -124,47 +101,47 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
 
     def initAlgorithm(self, config=None):
         self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT1,
-                                                              self.tr('First Input point layer'), [QgsProcessing.TypeVectorPoint]))
+                                                              self.tr('First Input point layer'), [Qgis.ProcessingSourceType.VectorPoint]))
         sdt1 = QgsProcessingParameterField(self.STARTDT1_FIELD,
                                                       self.tr('Start datetime [first input]'),
                                                       parentLayerParameterName=self.INPUT1,
                                                       type = QgsProcessingParameterField.DateTime)
-        sdt1.setFlags(sdt1.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        sdt1.setFlags(sdt1.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(sdt1)
         edt1 = QgsProcessingParameterField(self.ENDDT1_FIELD,
                                                       self.tr('End datetime [first input]'),
                                                       parentLayerParameterName=self.INPUT1,
                                                       optional=True,
                                                       type = QgsProcessingParameterField.DateTime)
-        edt1.setFlags(edt1.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        edt1.setFlags(edt1.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(edt1)
         filter1 = QgsProcessingParameterExpression(self.FILTER1,
                                                            self.tr('Filter expression [first input]'),
                                                            optional=True,
                                                            parentLayerParameterName=self.INPUT1)
-        filter1.setFlags(filter1.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        filter1.setFlags(filter1.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(filter1)
 
         self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT2,
-                                                              self.tr('Second Input point layer'), [QgsProcessing.TypeVectorPoint]))
+                                                              self.tr('Second Input point layer'), [Qgis.ProcessingSourceType.VectorPoint]))
         sdt2 = QgsProcessingParameterField(self.STARTDT2_FIELD,
                                                       self.tr('Start datetime [second input]'),
                                                       parentLayerParameterName=self.INPUT2,
                                                       type = QgsProcessingParameterField.DateTime)
-        sdt2.setFlags(sdt2.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        sdt2.setFlags(sdt2.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(sdt2)
         edt2 = QgsProcessingParameterField(self.ENDDT2_FIELD,
                                                       self.tr('End datetime [second input]'),
                                                       parentLayerParameterName=self.INPUT2,
                                                       optional=True,
                                                       type = QgsProcessingParameterField.DateTime)
-        edt2.setFlags(edt2.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        edt2.setFlags(edt2.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(edt2)
         filter2 = QgsProcessingParameterExpression(self.FILTER2,
                                                            self.tr('Filter expression [second input]'),
                                                            optional=True,
                                                            parentLayerParameterName=self.INPUT2)
-        filter2.setFlags(filter2.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        filter2.setFlags(filter2.flags() | Qgis.ProcessingParameterFlag.Advanced)
         self.addParameter(filter2)
 
         self.addParameter(QgsProcessingParameterCrs(self.CRS, 'PROJECTED CRS', defaultValue="EPSG:2056"))
@@ -180,10 +157,10 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
         #                                               allowMultiple=True, optional=True))
         self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_LINE,
                                                         self.tr('Match'),
-                                                        QgsProcessing.TypeVectorLine))
+                                                        Qgis.ProcessingSourceType.VectorLine))
         # self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT_POINT,
         #                                                 self.tr('End points'),
-        #                                                 QgsProcessing.TypeVectorPoint))
+        #                                                 Qgis.ProcessingSourceType.VectorPoint))
 
     def postProcessAlgorithm(self, context, feedback):
         """
@@ -233,16 +210,16 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
 
         #Create output for lines
         fields = QgsFields()
-        fields.append(QgsField('SourceId', QVariant.Int, "int", 9, 0))
-        fields.append(QgsField('TargetId', QVariant.Int, "int", 9, 0))
-        fields.append(QgsField('SpatialDistance', QVariant.LongLong))
-        fields.append(QgsField('TemporalDistance', QVariant.String, '', 50))
-        fields.append(QgsField('SourceStartDateTime', QVariant.DateTime))
-        fields.append(QgsField('SourceEndDateTime', QVariant.DateTime))
-        fields.append(QgsField('TargetStartDateTime', QVariant.DateTime))
-        fields.append(QgsField('TargetEndDateTime', QVariant.DateTime))
+        fields.append(QgsField('SourceId', QMetaType.Type.Int, "int", 9, 0))
+        fields.append(QgsField('TargetId', QMetaType.Type.Int, "int", 9, 0))
+        fields.append(QgsField('SpatialDistance', QMetaType.Type.LongLong))
+        fields.append(QgsField('TemporalDistance', QMetaType.Type.QString, '', 50))
+        fields.append(QgsField('SourceStartDateTime', QMetaType.Type.QDateTime))
+        fields.append(QgsField('SourceEndDateTime', QMetaType.Type.QDateTime))
+        fields.append(QgsField('TargetStartDateTime', QMetaType.Type.QDateTime))
+        fields.append(QgsField('TargetEndDateTime', QMetaType.Type.QDateTime))
         (self.sink, self.dest_id) = self.parameterAsSink(parameters, self.OUTPUT_LINE, context,
-                                                fields, QgsWkbTypes.LineString, self.target_crs)
+                                                fields, Qgis.WkbType.LineString, self.target_crs)
         if self.sink is None:
             raise QgsProcessingException(self.invalidSinkError(parameters, self.OUTPUT_LINE))
 
@@ -271,7 +248,7 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
             f.setGeometry(geom)
             if feedback.isCanceled():
                 return {}
-            self.sink.addFeature(f, QgsFeatureSink.FastInsert)
+            self.sink.addFeature(f, QgsFeatureSink.Flag.FastInsert)
 
     def getBBox(self, source, transform):
         bb = source.sourceExtent()
@@ -300,7 +277,7 @@ class MeetingPointsAnalysis(VisualistAlgorithm):
     def getTimePeriod(self, source, start, end, feedback):
         fields = [start]
         if end: fields.append(end)
-        request = QgsFeatureRequest().setFlags(QgsFeatureRequest.NoGeometry).setSubsetOfAttributes(fields, source.fields())
+        request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry).setSubsetOfAttributes(fields, source.fields())
         features = source.getFeatures(request, QgsProcessingFeatureSource.FlagSkipGeometryValidityChecks)
         stat = QgsDateTimeStatisticalSummary()
         for current, ft in enumerate(features):

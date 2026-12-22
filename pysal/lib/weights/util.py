@@ -14,12 +14,21 @@ import numbers
 from collections import defaultdict
 from itertools import tee
 from ..common import requires
-from distutils.version import LooseVersion
+# distutils was removed from Python 3.12: versions are compared as tuples of integers
+
+
+def _version_tuple(version):
+    parts = []
+    for part in str(version).split(".")[:3]:
+        digits = "".join(ch for ch in part if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
 
 try:
     import geopandas as gpd
 
-    GPD_08 = str(gpd.__version__) >= LooseVersion("0.8.0")
+    GPD_08 = _version_tuple(gpd.__version__) >= (0, 8, 0)
 except ImportError:
     pass
     #warn("geopandas not available. Some functionality will be disabled.")

@@ -28,26 +28,46 @@ __author__ = 'Quentin Rossy'
 __date__ = '2019-04-23'
 __copyright__ = '(C) 2019 by Quentin Rossy'
 
-# This will get replaced with a git SHA1 when you do a git archive
+import os
 
-__revision__ = '$Format:%H$'# -*- coding: utf-8 -*-
+import yaml
 
+from qgis.PyQt.QtCore import QCoreApplication
 from qgis.PyQt.QtGui import QIcon
-from qgis.core import (QgsSettings)
+from qgis.core import QgsProcessingAlgorithm
 
-from processing.algs.qgis.QgisAlgorithm import QgisAlgorithm
+PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
+HOMEPAGE = "https://analysecriminelle.org/visualist/"
 
-from .utils import renderers
+# Help texts, icons and groups of every algorithm, read once from visualist.yaml.
+# (Earlier versions copied them into the user's QGIS settings at each start.)
+with open(os.path.join(PLUGIN_DIR, 'visualist.yaml'), 'r', encoding='utf-8') as _stream:
+    HELP = yaml.safe_load(_stream)
 
-class VisualistAlgorithm(QgisAlgorithm):
+
+def plugin_icon(name):
+    return QIcon(os.path.join(PLUGIN_DIR, 'icons', name))
+
+
+class VisualistAlgorithm(QgsProcessingAlgorithm):
+    """Common base of the Visualist algorithms.
+
+    processing.algs.qgis.QgisAlgorithm no longer exists in QGIS 4: the plugin derives directly
+    from QgsProcessingAlgorithm and provides the two helpers it used (tr and createInstance).
+    """
 
     def __init__(self):
         super().__init__()
-        s = QgsSettings()
-        self.settings = s.value("visualist/help/"+self.name())
+        self.settings = HELP[self.name()]
+
+    def tr(self, string, context=''):
+        return QCoreApplication.translate(context or self.__class__.__name__, string)
+
+    def createInstance(self):
+        return type(self)()
 
     def icon(self):
-        return QIcon(":/plugins/visualist/icons/" + self.settings['icon'])
+        return plugin_icon(self.settings['icon'])
 
     def group(self):
         return self.tr(self.groupId())
@@ -59,9 +79,7 @@ class VisualistAlgorithm(QgisAlgorithm):
         return self.tr(self.settings['displayName'])
 
     def helpUrl(self):
-        s = QgsSettings()
-        url = s.value("visualist/homepage")+self.settings['helpUrl']
-        return url
+        return HOMEPAGE + self.settings['helpUrl']
 
     def shortDescription(self):
         return self.settings['description']
